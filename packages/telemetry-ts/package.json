@@ -1,0 +1,5 @@
+{
+  "name": "@studio/telemetry-ts",
+  "private": true,
+  "type": "module"
+}

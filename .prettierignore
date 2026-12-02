@@ -1,0 +1,6 @@
+pnpm-lock.yaml
+data/
+.venv/
+**/dist/
+test-results/
+playwright-report/

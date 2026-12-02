@@ -1,0 +1,6 @@
+[Unit]
+Description=Ascend Optimizer Studio
+Wants=ascend-studio-supervisor.service ascend-studio-api.service ascend-studio-collector.service
+
+[Install]
+WantedBy=multi-user.target

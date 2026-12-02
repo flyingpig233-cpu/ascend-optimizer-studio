@@ -1,0 +1,195 @@
+.ops-time {
+  white-space: nowrap;
+}
+
+.ops-secondary {
+  display: block;
+  margin-top: 0.2rem;
+  color: var(--muted);
+  font-size: 0.72rem;
+}
+
+.ops-device-id[aria-pressed="true"] {
+  border-color: var(--accent);
+  color: var(--accent);
+}
+
+.ops-telemetry {
+  padding: 0.8rem;
+  border: 1px solid var(--border);
+  border-radius: 0.5rem;
+  background: var(--surface-2);
+}
+
+.ops-readings {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 8.5rem), 1fr));
+  gap: 0.75rem;
+  margin: 0.65rem 0 0;
+}
+
+.ops-readings > div {
+  border-left: 1px solid var(--border);
+  padding-left: 0.65rem;
+}
+
+.ops-readings dt,
+.ops-detail-fields dt {
+  color: var(--muted);
+  font-size: 0.75rem;
+}
+
+.ops-readings dd {
+  margin: 0.2rem 0 0;
+  font-weight: 600;
+}
+
+.ops-log-filters {
+  display: grid;
+  grid-template-columns:
+    minmax(0, 1.35fr) minmax(7.5rem, 0.65fr) minmax(0, 1fr)
+    auto;
+  align-items: end;
+  gap: 0.65rem;
+  margin-bottom: 0.75rem;
+}
+
+.ops-log-filters > *,
+.ops-config-fields > *,
+.ops-config-grid > *,
+.ops-device-picker {
+  min-width: 0;
+}
+
+.ops-event-details {
+  min-width: 7rem;
+  white-space: normal;
+}
+
+.ops-event-details summary,
+.ops-text-button {
+  cursor: pointer;
+  color: var(--accent);
+  text-underline-offset: 3px;
+}
+
+.ops-text-button {
+  border: 0;
+  background: transparent;
+  padding: 0;
+  text-decoration: underline;
+}
+
+.ops-event-details summary:focus-visible,
+.ops-text-button:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+.ops-detail-fields {
+  display: grid;
+  gap: 0.4rem;
+  margin: 0.5rem 0 0;
+  padding: 0.5rem 0.65rem;
+  min-width: 0;
+  max-width: 30rem;
+  border-left: 1px solid var(--border);
+}
+
+.ops-detail-fields dd,
+.ops-filename {
+  margin: 0;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
+.ops-config-fields {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  align-items: start;
+  gap: 0.85rem 0.75rem;
+}
+
+.ops-span {
+  grid-column: 1 / -1;
+}
+
+.ops-device-picker {
+  display: grid;
+  gap: 0.45rem;
+}
+
+.ops-field-note {
+  color: var(--muted);
+  font-size: 0.75rem;
+  margin: 0.25rem 0 0;
+}
+
+.input.ops-textarea {
+  height: auto;
+  min-height: 4.65rem;
+  resize: vertical;
+}
+
+.ops-run-toolbar,
+.ops-current-run,
+.ops-actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 0.6rem;
+}
+
+.ops-run-toolbar {
+  justify-content: space-between;
+}
+
+.ops-checkbox {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  min-height: 2.25rem;
+  cursor: pointer;
+  color: var(--fg);
+  font-size: 0.875rem;
+}
+
+.ops-checkbox input {
+  flex: none;
+  accent-color: var(--accent);
+}
+
+.ops-config-fields > .ops-checkbox {
+  align-self: end;
+}
+
+.ops-feedback {
+  margin-top: 0.65rem;
+}
+
+.ops-feedback > p {
+  margin: 0 0 0.4rem;
+  overflow-wrap: anywhere;
+}
+
+.ops-success {
+  color: var(--green);
+  font-size: 0.85rem;
+}
+
+@media (max-width: 64rem) {
+  .ops-log-filters {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .ops-log-filters > .button {
+    justify-self: start;
+  }
+}
+
+@media (max-width: 37rem) {
+  .ops-log-filters,
+  .ops-config-fields {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}

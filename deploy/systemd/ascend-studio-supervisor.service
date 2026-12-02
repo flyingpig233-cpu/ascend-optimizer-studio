@@ -1,0 +1,25 @@
+[Unit]
+Description=Ascend Optimizer Studio Supervisor
+After=network.target
+PartOf=ascend-studio.target
+
+[Service]
+User=ascend-studio
+Group=ascend-studio
+WorkingDirectory=/opt/ascend-optimizer-studio
+Environment=PATH=/usr/local/bin:/usr/bin:/bin
+EnvironmentFile=/etc/ascend-studio/studio.env
+StateDirectory=ascend-studio
+StateDirectoryMode=0700
+UMask=0077
+ExecStart=/usr/bin/env node --import tsx apps/supervisor/src/main.ts
+Restart=on-failure
+RestartSec=2s
+# Keep detached worker hosts alive when only the Supervisor is restarted.
+KillMode=process
+NoNewPrivileges=yes
+PrivateTmp=yes
+ProtectSystem=strict
+
+[Install]
+WantedBy=ascend-studio.target

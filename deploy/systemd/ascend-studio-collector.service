@@ -1,0 +1,24 @@
+[Unit]
+Description=Ascend Optimizer Studio Hardware Collector
+After=network.target ascend-studio-api.service
+PartOf=ascend-studio.target
+
+[Service]
+User=ascend-studio
+Group=ascend-studio
+WorkingDirectory=/opt/ascend-optimizer-studio
+Environment=PATH=/usr/local/bin:/usr/bin:/bin
+Environment=STUDIO_TELEMETRY_URL=http://127.0.0.1:4317
+EnvironmentFile=/etc/ascend-studio/studio.env
+StateDirectory=ascend-studio
+StateDirectoryMode=0700
+UMask=0077
+ExecStart=/bin/sh deploy/collector.sh
+Restart=on-failure
+RestartSec=2s
+NoNewPrivileges=yes
+PrivateTmp=yes
+ProtectSystem=strict
+
+[Install]
+WantedBy=ascend-studio.target

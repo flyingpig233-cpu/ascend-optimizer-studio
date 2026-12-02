@@ -1,0 +1,20 @@
+# Set a real DNS name and provision its TLS certificate before enabling this site.
+server {
+    listen 443 ssl;
+    server_name studio.example.org;
+    ssl_certificate /etc/letsencrypt/live/studio.example.org/fullchain.pem;
+    ssl_certificate_key /etc/letsencrypt/live/studio.example.org/privkey.pem;
+    ssl_protocols TLSv1.2 TLSv1.3;
+
+    location ^~ /internal/ { return 404; }
+
+    location / {
+        proxy_pass http://127.0.0.1:4317;
+        proxy_http_version 1.1;
+        proxy_set_header Host $http_host;
+        proxy_set_header Connection "";
+        proxy_read_timeout 60s;
+        proxy_buffering off;
+        proxy_cache off;
+    }
+}

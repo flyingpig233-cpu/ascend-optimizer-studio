@@ -1,0 +1,1127 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "https://ascend-optimizer-studio.local/schemas/telemetry-v1.json",
+  "title": "Studio telemetry event v1",
+  "type": "object",
+  "additionalProperties": false,
+  "properties": {
+    "schema_version": {
+      "const": 1
+    },
+    "event_id": {
+      "$ref": "#/definitions/identifier"
+    },
+    "sequence": {
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 9007199254740991
+    },
+    "timestamp": {
+      "$ref": "#/definitions/timestamp"
+    },
+    "run_id": {
+      "$ref": "#/definitions/identifier"
+    },
+    "iteration_id": {
+      "$ref": "#/definitions/identifier"
+    },
+    "experiment_id": {
+      "$ref": "#/definitions/identifier"
+    },
+    "event_type": {
+      "enum": [
+        "run.started",
+        "run.paused",
+        "run.resumed",
+        "run.completed",
+        "run.failed",
+        "run.stopped",
+        "iteration.started",
+        "iteration.completed",
+        "agent.phase.changed",
+        "agent.hypothesis.created",
+        "agent.plan.created",
+        "agent.task.updated",
+        "agent.usage.updated",
+        "tool.started",
+        "tool.completed",
+        "tool.failed",
+        "experiment.started",
+        "code.changed",
+        "build.started",
+        "build.completed",
+        "correctness.completed",
+        "benchmark.started",
+        "benchmark.completed",
+        "profile.completed",
+        "experiment.accepted",
+        "experiment.rejected",
+        "best_version.updated",
+        "best_version.rolled_back",
+        "device.updated",
+        "metric.updated",
+        "agent.heartbeat",
+        "artifact.registered"
+      ]
+    },
+    "level": {
+      "$ref": "#/definitions/level"
+    },
+    "payload": {
+      "type": "object"
+    }
+  },
+  "required": [
+    "schema_version",
+    "event_id",
+    "sequence",
+    "timestamp",
+    "event_type",
+    "level",
+    "payload"
+  ],
+  "allOf": [
+    {
+      "if": {
+        "required": ["iteration_id"]
+      },
+      "then": {
+        "required": ["run_id"]
+      }
+    },
+    {
+      "if": {
+        "required": ["experiment_id"]
+      },
+      "then": {
+        "required": ["iteration_id"]
+      }
+    },
+    {
+      "oneOf": [
+        {
+          "properties": {
+            "event_type": {
+              "const": "run.started"
+            },
+            "payload": {
+              "$ref": "#/definitions/RunStarted"
+            }
+          },
+          "required": ["run_id"]
+        },
+        {
+          "properties": {
+            "event_type": {
+              "const": "run.paused"
+            },
+            "payload": {
+              "$ref": "#/definitions/RunPaused"
+            }
+          },
+          "required": ["run_id"]
+        },
+        {
+          "properties": {
+            "event_type": {
+              "const": "run.resumed"
+            },
+            "payload": {
+              "$ref": "#/definitions/RunResumed"
+            }
+          },
+          "required": ["run_id"]
+        },
+        {
+          "properties": {
+            "event_type": {
+              "const": "run.completed"
+            },
+            "payload": {
+              "$ref": "#/definitions/RunCompleted"
+            }
+          },
+          "required": ["run_id"]
+        },
+        {
+          "properties": {
+            "event_type": {
+              "const": "run.failed"
+            },
+            "payload": {
+              "$ref": "#/definitions/RunFailed"
+            }
+          },
+          "required": ["run_id"]
+        },
+        {
+          "properties": {
+            "event_type": {
+              "const": "run.stopped"
+            },
+            "payload": {
+              "$ref": "#/definitions/RunStopped"
+            }
+          },
+          "required": ["run_id"]
+        },
+        {
+          "properties": {
+            "event_type": {
+              "const": "iteration.started"
+            },
+            "payload": {
+              "$ref": "#/definitions/IterationStarted"
+            }
+          },
+          "required": ["run_id", "iteration_id"]
+        },
+        {
+          "properties": {
+            "event_type": {
+              "const": "iteration.completed"
+            },
+            "payload": {
+              "$ref": "#/definitions/IterationCompleted"
+            }
+          },
+          "required": ["run_id", "iteration_id"]
+        },
+        {
+          "properties": {
+            "event_type": {
+              "const": "agent.phase.changed"
+            },
+            "payload": {
+              "$ref": "#/definitions/AgentPhaseChanged"
+            }
+          },
+          "required": ["run_id", "iteration_id"]
+        },
+        {
+          "properties": {
+            "event_type": {
+              "const": "agent.hypothesis.created"
+            },
+            "payload": {
+              "$ref": "#/definitions/AgentHypothesisCreated"
+            }
+          },
+          "required": ["run_id", "iteration_id"]
+        },
+        {
+          "properties": {
+            "event_type": {
+              "const": "agent.plan.created"
+            },
+            "payload": {
+              "$ref": "#/definitions/AgentPlanCreated"
+            }
+          },
+          "required": ["run_id", "iteration_id"]
+        },
+        {
+          "properties": {
+            "event_type": {
+              "const": "agent.task.updated"
+            },
+            "payload": {
+              "$ref": "#/definitions/AgentTaskUpdated"
+            }
+          },
+          "required": ["run_id", "iteration_id"]
+        },
+        {
+          "properties": {
+            "event_type": {
+              "const": "agent.usage.updated"
+            },
+            "payload": {
+              "$ref": "#/definitions/AgentUsageUpdated"
+            }
+          },
+          "required": ["run_id"]
+        },
+        {
+          "properties": {
+            "event_type": {
+              "const": "tool.started"
+            },
+            "payload": {
+              "$ref": "#/definitions/ToolStarted"
+            }
+          },
+          "required": ["run_id", "iteration_id"]
+        },
+        {
+          "properties": {
+            "event_type": {
+              "const": "tool.completed"
+            },
+            "payload": {
+              "$ref": "#/definitions/ToolCompleted"
+            }
+          },
+          "required": ["run_id", "iteration_id"]
+        },
+        {
+          "properties": {
+            "event_type": {
+              "const": "tool.failed"
+            },
+            "payload": {
+              "$ref": "#/definitions/ToolFailed"
+            }
+          },
+          "required": ["run_id", "iteration_id"]
+        },
+        {
+          "properties": {
+            "event_type": {
+              "const": "experiment.started"
+            },
+            "payload": {
+              "$ref": "#/definitions/ExperimentStarted"
+            }
+          },
+          "required": ["run_id", "iteration_id", "experiment_id"]
+        },
+        {
+          "properties": {
+            "event_type": {
+              "const": "code.changed"
+            },
+            "payload": {
+              "$ref": "#/definitions/CodeChanged"
+            }
+          },
+          "required": ["run_id", "iteration_id", "experiment_id"]
+        },
+        {
+          "properties": {
+            "event_type": {
+              "const": "build.started"
+            },
+            "payload": {
+              "$ref": "#/definitions/BuildStarted"
+            }
+          },
+          "required": ["run_id", "iteration_id", "experiment_id"]
+        },
+        {
+          "properties": {
+            "event_type": {
+              "const": "build.completed"
+            },
+            "payload": {
+              "$ref": "#/definitions/BuildCompleted"
+            }
+          },
+          "required": ["run_id", "iteration_id", "experiment_id"]
+        },
+        {
+          "properties": {
+            "event_type": {
+              "const": "correctness.completed"
+            },
+            "payload": {
+              "$ref": "#/definitions/CorrectnessCompleted"
+            }
+          },
+          "required": ["run_id", "iteration_id", "experiment_id"]
+        },
+        {
+          "properties": {
+            "event_type": {
+              "const": "benchmark.started"
+            },
+            "payload": {
+              "$ref": "#/definitions/BenchmarkStarted"
+            }
+          },
+          "required": ["run_id", "iteration_id", "experiment_id"]
+        },
+        {
+          "properties": {
+            "event_type": {
+              "const": "benchmark.completed"
+            },
+            "payload": {
+              "$ref": "#/definitions/BenchmarkCompleted"
+            }
+          },
+          "required": ["run_id", "iteration_id", "experiment_id"]
+        },
+        {
+          "properties": {
+            "event_type": {
+              "const": "profile.completed"
+            },
+            "payload": {
+              "$ref": "#/definitions/ProfileCompleted"
+            }
+          },
+          "required": ["run_id", "iteration_id", "experiment_id"]
+        },
+        {
+          "properties": {
+            "event_type": {
+              "const": "experiment.accepted"
+            },
+            "payload": {
+              "$ref": "#/definitions/ExperimentAccepted"
+            }
+          },
+          "required": ["run_id", "iteration_id", "experiment_id"]
+        },
+        {
+          "properties": {
+            "event_type": {
+              "const": "experiment.rejected"
+            },
+            "payload": {
+              "$ref": "#/definitions/ExperimentRejected"
+            }
+          },
+          "required": ["run_id", "iteration_id", "experiment_id"]
+        },
+        {
+          "properties": {
+            "event_type": {
+              "const": "best_version.updated"
+            },
+            "payload": {
+              "$ref": "#/definitions/Best_versionUpdated"
+            }
+          },
+          "required": ["run_id", "iteration_id", "experiment_id"]
+        },
+        {
+          "properties": {
+            "event_type": {
+              "const": "best_version.rolled_back"
+            },
+            "payload": {
+              "$ref": "#/definitions/Best_versionRolled_back"
+            }
+          },
+          "required": ["run_id", "iteration_id", "experiment_id"]
+        },
+        {
+          "properties": {
+            "event_type": {
+              "const": "device.updated"
+            },
+            "payload": {
+              "$ref": "#/definitions/DeviceUpdated"
+            }
+          },
+          "not": {
+            "required": ["run_id"]
+          }
+        },
+        {
+          "properties": {
+            "event_type": {
+              "const": "metric.updated"
+            },
+            "payload": {
+              "$ref": "#/definitions/MetricUpdated"
+            }
+          },
+          "not": {
+            "required": ["run_id"]
+          }
+        },
+        {
+          "properties": {
+            "event_type": {
+              "const": "agent.heartbeat"
+            },
+            "payload": {
+              "$ref": "#/definitions/AgentHeartbeat"
+            }
+          },
+          "required": ["run_id"]
+        },
+        {
+          "properties": {
+            "event_type": {
+              "const": "artifact.registered"
+            },
+            "payload": {
+              "$ref": "#/definitions/ArtifactRegistered"
+            }
+          },
+          "required": ["run_id"]
+        }
+      ]
+    }
+  ],
+  "definitions": {
+    "identifier": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$"
+    },
+    "phase": {
+      "enum": [
+        "IDLE",
+        "ANALYZING",
+        "PLANNING",
+        "DEVELOPING",
+        "REVIEWING",
+        "COMPILING",
+        "CORRECTNESS",
+        "BENCHMARKING",
+        "PROFILING",
+        "EVALUATING",
+        "COMMITTING"
+      ]
+    },
+    "mode": {
+      "enum": ["fake", "ascend"]
+    },
+    "source": {
+      "enum": ["fake", "ascend", "host"]
+    },
+    "level": {
+      "enum": ["debug", "info", "warn", "error"]
+    },
+    "timestamp": {
+      "type": "string",
+      "format": "date-time",
+      "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}(\\.\\d{1,6})?Z$"
+    },
+    "shape": {
+      "type": "array",
+      "items": {
+        "type": "integer",
+        "minimum": 1,
+        "maximum": 2147483647
+      },
+      "maxItems": 8,
+      "minItems": 1
+    },
+    "dtype": {
+      "enum": ["float16", "float32", "bfloat16"]
+    },
+    "metricName": {
+      "enum": [
+        "npu.utilization",
+        "npu.memory.used",
+        "npu.memory.total",
+        "npu.temperature",
+        "npu.power",
+        "host.cpu",
+        "host.memory",
+        "npu.ai_core.utilization",
+        "npu.memory.bandwidth"
+      ]
+    },
+    "availability": {
+      "enum": ["available", "unavailable", "unsupported"]
+    },
+    "artifactKind": {
+      "enum": [
+        "source",
+        "build",
+        "correctness",
+        "benchmark",
+        "profile",
+        "agent"
+      ]
+    },
+    "benchmark": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "shape": {
+          "$ref": "#/definitions/shape"
+        },
+        "dtype": {
+          "$ref": "#/definitions/dtype"
+        },
+        "latency_us": {
+          "type": "number",
+          "exclusiveMinimum": 0
+        },
+        "throughput": {
+          "type": "number",
+          "minimum": 0
+        },
+        "warmup_count": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 1000
+        },
+        "repeat_count": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 10000
+        },
+        "device_model": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 256
+        },
+        "cann_version": {
+          "anyOf": [
+            {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 256
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "shape",
+        "dtype",
+        "latency_us",
+        "throughput",
+        "warmup_count",
+        "repeat_count",
+        "device_model",
+        "cann_version"
+      ]
+    },
+    "RunStarted": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "mode": {
+          "$ref": "#/definitions/mode"
+        }
+      },
+      "required": ["mode"]
+    },
+    "RunPaused": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {},
+      "required": []
+    },
+    "RunResumed": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {},
+      "required": []
+    },
+    "RunCompleted": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {},
+      "required": []
+    },
+    "RunFailed": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "reason": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 500
+        }
+      },
+      "required": ["reason"]
+    },
+    "RunStopped": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "reason": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 500
+        }
+      },
+      "required": ["reason"]
+    },
+    "IterationStarted": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "number": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 1000
+        }
+      },
+      "required": ["number"]
+    },
+    "IterationCompleted": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {},
+      "required": []
+    },
+    "AgentPhaseChanged": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "phase": {
+          "$ref": "#/definitions/phase"
+        }
+      },
+      "required": ["phase"]
+    },
+    "AgentHypothesisCreated": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "hypothesis": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 4000
+        }
+      },
+      "required": ["hypothesis"]
+    },
+    "AgentPlanCreated": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "steps": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 500
+          },
+          "maxItems": 32,
+          "minItems": 1
+        }
+      },
+      "required": ["steps"]
+    },
+    "AgentTaskUpdated": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "role": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "task": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 500
+        }
+      },
+      "required": ["role", "task"]
+    },
+    "AgentUsageUpdated": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "tokens": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "llm_calls": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "retries": {
+          "type": "integer",
+          "minimum": 0
+        }
+      },
+      "required": ["tokens", "llm_calls", "retries"]
+    },
+    "ToolStarted": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "tool": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "summary": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 500
+        }
+      },
+      "required": ["tool", "summary"]
+    },
+    "ToolCompleted": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "tool": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "summary": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 500
+        }
+      },
+      "required": ["tool", "summary"]
+    },
+    "ToolFailed": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "tool": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "reason": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 500
+        }
+      },
+      "required": ["tool", "reason"]
+    },
+    "ExperimentStarted": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "parent_experiment_id": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/identifier"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "strategy": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "description": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 500
+        }
+      },
+      "required": ["parent_experiment_id", "strategy", "description"]
+    },
+    "CodeChanged": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "snapshot": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 131072
+        },
+        "language": {
+          "enum": ["cpp", "python", "c", "text"]
+        }
+      },
+      "required": ["snapshot", "language"]
+    },
+    "BuildStarted": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {},
+      "required": []
+    },
+    "BuildCompleted": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "passed": {
+          "type": "boolean"
+        },
+        "summary": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 500
+        }
+      },
+      "required": ["passed", "summary"]
+    },
+    "CorrectnessCompleted": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "passed": {
+          "type": "boolean"
+        },
+        "max_abs_error": {
+          "type": "number",
+          "minimum": 0
+        },
+        "max_rel_error": {
+          "type": "number",
+          "minimum": 0
+        },
+        "summary": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 500
+        }
+      },
+      "required": ["passed", "max_abs_error", "max_rel_error", "summary"]
+    },
+    "BenchmarkStarted": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {},
+      "required": []
+    },
+    "BenchmarkCompleted": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "source": {
+          "$ref": "#/definitions/mode"
+        },
+        "results": {
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/benchmark"
+          },
+          "maxItems": 32,
+          "minItems": 1
+        }
+      },
+      "required": ["source", "results"]
+    },
+    "ProfileCompleted": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "summary": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 500
+        },
+        "artifact_id": {
+          "$ref": "#/definitions/identifier"
+        }
+      },
+      "required": ["summary", "artifact_id"]
+    },
+    "ExperimentAccepted": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "reason": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 500
+        }
+      },
+      "required": ["reason"]
+    },
+    "ExperimentRejected": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "reason": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 500
+        }
+      },
+      "required": ["reason"]
+    },
+    "Best_versionUpdated": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "reason": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 500
+        }
+      },
+      "required": ["reason"]
+    },
+    "Best_versionRolled_back": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "reason": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 500
+        }
+      },
+      "required": ["reason"]
+    },
+    "DeviceUpdated": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "device_id": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$"
+        },
+        "model": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "source": {
+          "$ref": "#/definitions/source"
+        },
+        "cann_version": {
+          "anyOf": [
+            {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 256
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "online": {
+          "type": "boolean"
+        },
+        "health": {
+          "enum": ["healthy", "degraded", "unknown", "offline"]
+        }
+      },
+      "required": [
+        "device_id",
+        "model",
+        "source",
+        "cann_version",
+        "online",
+        "health"
+      ]
+    },
+    "MetricUpdated": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "device_id": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$"
+        },
+        "name": {
+          "$ref": "#/definitions/metricName"
+        },
+        "value": {
+          "anyOf": [
+            {
+              "type": "number",
+              "minimum": 0
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "unit": {
+          "enum": ["%", "MiB", "°C", "W", "GB/s"]
+        },
+        "source": {
+          "$ref": "#/definitions/source"
+        },
+        "availability": {
+          "$ref": "#/definitions/availability"
+        }
+      },
+      "required": [
+        "device_id",
+        "name",
+        "value",
+        "unit",
+        "source",
+        "availability"
+      ],
+      "allOf": [
+        {
+          "if": {
+            "properties": {
+              "availability": {
+                "const": "available"
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "value": {
+                "type": "number",
+                "minimum": 0
+              }
+            }
+          },
+          "else": {
+            "properties": {
+              "value": {
+                "type": "null"
+              }
+            }
+          }
+        }
+      ]
+    },
+    "AgentHeartbeat": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "pid": {
+          "type": "integer",
+          "minimum": 1
+        }
+      },
+      "required": ["pid"]
+    },
+    "ArtifactRegistered": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "artifact_id": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$"
+        },
+        "name": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 160
+        },
+        "kind": {
+          "$ref": "#/definitions/artifactKind"
+        },
+        "media_type": {
+          "enum": [
+            "text/plain",
+            "application/json",
+            "text/csv",
+            "application/octet-stream",
+            "application/zip"
+          ]
+        },
+        "sha256": {
+          "type": "string",
+          "pattern": "^[a-f0-9]{64}$"
+        },
+        "size": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 1048576
+        }
+      },
+      "required": [
+        "artifact_id",
+        "name",
+        "kind",
+        "media_type",
+        "sha256",
+        "size"
+      ]
+    }
+  }
+}
