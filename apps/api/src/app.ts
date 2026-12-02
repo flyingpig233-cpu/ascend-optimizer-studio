@@ -10,6 +10,7 @@ import { openDatabase } from "./db/database";
 import { Repository } from "./db/repository";
 import { DomainError } from "./domain/errors";
 import { auth } from "./http/auth";
+import { opencodeGoRoutes } from "./http/opencode-go";
 import { apiRoutes } from "./http/routes";
 import { streamRoutes } from "./http/sse";
 import { telemetryRoutes } from "./http/telemetry";
@@ -19,6 +20,7 @@ export function createApp(
   options: {
     supervisor?: SupervisorClient;
     logger?: boolean;
+    opencodeGoFetch?: typeof fetch;
     serveWeb?: boolean;
   } = {},
 ) {
@@ -59,6 +61,7 @@ export function createApp(
     return reply.code(500).send({ error: "Internal error" });
   });
   auth(app, settings);
+  opencodeGoRoutes(app, settings, db, repo, options.opencodeGoFetch);
   const wake = streamRoutes(app, repo);
   telemetryRoutes(app, repo, wake);
   apiRoutes(

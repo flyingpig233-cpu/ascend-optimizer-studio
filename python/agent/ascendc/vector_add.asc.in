@@ -1,0 +1,69 @@
+#include "acl/acl.h"
+#include "kernel_operator.h"
+
+using Element = $element;
+constexpr uint32_t TileElements = $tile_elements;
+constexpr uint32_t MaxBlocks = $max_blocks;
+
+__global__ __vector__ void $kernel(__gm__ Element* left, __gm__ Element* right,
+                                  __gm__ Element* output, uint32_t elements)
+{
+    AscendC::GlobalTensor<Element> x, y, z;
+    x.SetGlobalBuffer(left, elements);
+    y.SetGlobalBuffer(right, elements);
+    z.SetGlobalBuffer(output, elements);
+
+    AscendC::TPipe pipe;
+    AscendC::TQue<AscendC::TPosition::VECIN, 1> inputX, inputY;
+    AscendC::TQue<AscendC::TPosition::VECOUT, 1> outputZ;
+    pipe.InitBuffer(inputX, 1, TileElements * sizeof(Element));
+    pipe.InitBuffer(inputY, 1, TileElements * sizeof(Element));
+    pipe.InitBuffer(outputZ, 1, TileElements * sizeof(Element));
+
+    const uint32_t stride = AscendC::GetBlockNum() * TileElements;
+    for (uint32_t offset = AscendC::GetBlockIdx() * TileElements;
+         offset < elements; offset += stride) {
+        const uint32_t leftOver = elements - offset;
+        const uint32_t count = leftOver < TileElements ? leftOver : TileElements;
+        const uint32_t bytes = count * sizeof(Element);
+        const bool aligned = bytes % 32 == 0;
+        const AscendC::DataCopyExtParams copy{1, bytes, 0, 0, 0};
+        auto a = inputX.AllocTensor<Element>();
+        auto b = inputY.AllocTensor<Element>();
+        if (aligned) {
+            AscendC::DataCopy(a, x[offset], count);
+            AscendC::DataCopy(b, y[offset], count);
+        } else {
+            const AscendC::DataCopyPadExtParams<Element> pad{false, 0, 0, 0};
+            AscendC::DataCopyPad(a, x[offset], copy, pad);
+            AscendC::DataCopyPad(b, y[offset], copy, pad);
+        }
+        inputX.EnQue(a);
+        inputY.EnQue(b);
+        a = inputX.DeQue<Element>();
+        b = inputY.DeQue<Element>();
+        auto c = outputZ.AllocTensor<Element>();
+        AscendC::Add(c, a, b, count);
+        outputZ.EnQue(c);
+        inputX.FreeTensor(a);
+        inputY.FreeTensor(b);
+
+        c = outputZ.DeQue<Element>();
+        if (aligned) {
+            AscendC::DataCopy(z[offset], c, count);
+        } else {
+            AscendC::DataCopyPad(z[offset], c, copy);
+        }
+        outputZ.FreeTensor(c);
+    }
+}
+
+extern "C" aclError studio_launch_vector_add(void* left, void* right, void* output,
+                                             uint32_t elements, aclrtStream stream)
+{
+    const uint32_t tiles = (elements + TileElements - 1) / TileElements;
+    const uint32_t blocks = tiles < MaxBlocks ? tiles : MaxBlocks;
+    $kernel<<<blocks, 0, stream>>>(static_cast<Element*>(left), static_cast<Element*>(right),
+                                  static_cast<Element*>(output), elements);
+    return aclrtGetLastError(ACL_RT_THREAD_LEVEL);
+}

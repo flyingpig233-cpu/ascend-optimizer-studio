@@ -6,6 +6,7 @@ import {
   telemetryScopeHeader,
   workerTelemetryToken,
 } from "../../../../packages/shared/src/credentials";
+import { openCodeGoPlanPath } from "../../../../packages/shared/src/llm";
 import { DomainError } from "../domain/errors";
 
 function digest(value: string) {
@@ -22,18 +23,25 @@ function matches(request: FastifyRequest, expected: string) {
 export function auth(app: FastifyInstance, settings: Settings) {
   app.addHook("onRequest", async (request) => {
     const url = request.routeOptions.url;
-    if (url?.startsWith("/internal/v1/telemetry/")) {
+    const planning = url === openCodeGoPlanPath;
+    if (planning || url?.startsWith("/internal/v1/telemetry/")) {
       const scope = request.headers[telemetryScopeHeader];
       const valid =
         scope === undefined
-          ? matches(request, settings.telemetryToken)
+          ? !planning && matches(request, settings.telemetryToken)
           : typeof scope === "string" &&
             identifier.safeParse(scope).success &&
             matches(
               request,
               workerTelemetryToken(settings.telemetryToken, scope),
             );
-      if (!valid) throw new DomainError(401, "Invalid telemetry credential");
+      if (!valid)
+        throw new DomainError(
+          401,
+          planning
+            ? "Run-scoped worker credential required"
+            : "Invalid telemetry credential",
+        );
       return;
     }
     if (!url?.startsWith("/api/v1/")) return;

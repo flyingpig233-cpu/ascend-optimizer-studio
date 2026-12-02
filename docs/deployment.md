@@ -17,6 +17,8 @@ sudo systemctl status ascend-studio.target ascend-studio-api.service ascend-stud
 
 在主机执行 `curl -H "Authorization: Bearer $STUDIO_OPERATOR_TOKEN" http://127.0.0.1:4317/api/v1/system/health`。API 监听 loopback；应用页面与 API 同源。若只需临时访问，直接使用 SSH 转发：`ssh -L 4317:127.0.0.1:4317 studio-host`，浏览器访问 `http://127.0.0.1:4317` 并输入 operator token。
 
+在 **Configuration → OpenCode Go** 输入订阅关联的 API key，验证通过后由 API 服务写入 `STUDIO_DATA/.opencode-go-token`（`0600`）。生产环境也可在 API 服务环境中设置 `STUDIO_OPENCODE_GO_API_KEY` 并重启 API；该值优先于本地文件，页面显示为只读。服务端需能访问 `https://opencode.ai`。额度检查和目录查询不调用推理。数据目录的完整备份应按包含凭据处理。
+
 ## 远程浏览器访问
 
 配置 [Nginx TLS 模板](../deploy/nginx/studio.conf.example)，替换 DNS、证书和 Backend 端口，先运行 `nginx -t`。模板保留原始 Host，禁用 SSE 缓冲并拒绝外部 `/internal/`。只放行 HTTPS，保持 `STUDIO_HOST=127.0.0.1`；不用启动 Vite 或开放 Supervisor socket。API 的 operator token 仍然必需，即使已经过反向代理。对 Operator 访问仅使用可信设备上的页面；令牌保存在该标签页的 session storage，刷新保留，关闭标签页或清除令牌可退出。

@@ -29,4 +29,12 @@ List routes accept `limit` (1–500, default 50) and `offset` (default 0) and re
 | PUT    | `/config`                                  | Replace default configuration. Existing runs retain their captured copy                                                                                                                                              |
 | GET    | `/stream`                                  | `text/event-stream`. Parse JSON from each data message; retain its `id` and send it as `Last-Event-ID` on reconnect                                                                                                  |
 
+## OpenCode Go configuration
+
+Under `/api/v1/config/llm/opencode-go`, `GET` returns `{ "credential_source": "none" | "stored" | "environment" }`. `PUT` with `{ "api_key": "…" }` verifies Go subscription access before storing the credential and returns the new source and `usage`. `DELETE` removes the Studio-stored key. An environment-managed key is read-only in these routes.
+
+`GET /config/llm/opencode-go/models` returns the official chat catalog as `[{ "id": "…", "name": "…" }]`. It uses the active key for the workspace-specific catalog when available; service account keys need Models › Read for this request. `GET /config/llm/opencode-go/usage` checks the active key and returns the rolling, weekly, and monthly [Go allowance](https://opencode.ai/docs/console/go/#usage). Invalid or ineligible upstream credentials return `422`, not a Studio operator-auth error. No check calls a model.
+
+Save the selected run model as `agent_model: "opencode-go/<model-id>"` in `/config` or when starting a run. Credentials are never returned by these routes or included in run snapshots. After its baseline is committed, the built-in Ascend `vector-add` worker requests a bounded tiling recipe through the internal Run-scoped API and generates AscendC source for build and validation. Fake runs do not call OpenCode Go.
+
 See [Telemetry protocol](telemetry.md) for producer endpoints and event validation. The API does not expose a shell, program path, or arbitrary file read.

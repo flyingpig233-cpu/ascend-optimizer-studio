@@ -10,6 +10,7 @@ import {
   shortId,
 } from "../components/ui";
 import { ConfigEditor } from "../features/operations/config-editor";
+import { OpenCodeGoPanel } from "../features/operations/llm-config";
 import { api, refresh, useApi } from "../lib/api";
 import { useRun } from "../lib/selection";
 import type { RunRow, StudioConfig } from "../lib/types";
@@ -131,6 +132,7 @@ export default function Configuration() {
         title="Configuration"
         description="Set optimization defaults, start a run, or control the selected run."
       />
+      <OpenCodeGoPanel />
       {query.isError && (
         <Card title="Configuration unavailable">
           <ErrorState error={query.error} retry={() => void query.refetch()} />

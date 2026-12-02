@@ -1,6 +1,7 @@
 import { localCredential } from "./credentials";
 import { resolve } from "node:path";
 import { z } from "zod";
+import { agentModelMaxLength } from "./llm";
 
 export const identifier = z.string().regex(/^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$/);
 
@@ -30,7 +31,7 @@ export const studioConfig = z.strictObject({
     atol: z.number().min(0).max(1),
     rtol: z.number().min(0).max(1),
   }),
-  agent_model: z.string().trim().min(1).max(120),
+  agent_model: z.string().trim().min(1).max(agentModelMaxLength),
   auto_promote: z.boolean(),
 });
 export type StudioConfig = z.infer<typeof studioConfig>;
@@ -85,6 +86,7 @@ export function settings(env: NodeJS.ProcessEnv = process.env) {
     mode,
     operatorToken,
     telemetryToken,
+    opencodeGoApiKey: env.STUDIO_OPENCODE_GO_API_KEY,
     database: resolve(root, "studio.sqlite"),
     artifacts: resolve(root, "runs"),
     socket: resolve(env.STUDIO_SOCKET ?? resolve(root, "supervisor.sock")),

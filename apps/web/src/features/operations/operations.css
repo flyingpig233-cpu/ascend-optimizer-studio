@@ -163,6 +163,31 @@
   align-self: end;
 }
 
+.ops-llm-key {
+  display: grid;
+  grid-template-columns: minmax(0, 26rem) auto;
+  align-items: end;
+  justify-content: start;
+  gap: 0.65rem;
+}
+
+.ops-llm-usage {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 10rem), 1fr));
+  gap: 0.75rem;
+  margin: 0;
+}
+
+.ops-llm-usage dt {
+  margin-bottom: 0.4rem;
+  font-size: 0.85rem;
+  color: var(--muted);
+}
+
+.ops-llm-usage dd {
+  margin: 0;
+}
+
 .ops-feedback {
   margin-top: 0.65rem;
 }
@@ -189,6 +214,7 @@
 
 @media (max-width: 37rem) {
   .ops-log-filters,
+  .ops-llm-key,
   .ops-config-fields {
     grid-template-columns: minmax(0, 1fr);
   }

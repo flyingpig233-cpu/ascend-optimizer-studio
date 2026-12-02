@@ -214,14 +214,24 @@ export function migrate(database: StudioDatabase): void {
     const version = database.sqlite
       .prepare("PRAGMA user_version")
       .get()?.user_version;
-    if (version === 2) return;
-    if (version !== 0 && version !== 1)
+    if (version === 3) return;
+    if (version !== 0 && version !== 1 && version !== 2)
       throw new Error(
         `Unsupported Studio database version: ${String(version)}`,
       );
     if (version === 0) database.sqlite.exec(initial);
-    database.sqlite.exec(
-      "CREATE INDEX runs_pending_launch ON runs(created_at, id) WHERE status = 'QUEUED'; PRAGMA user_version = 2",
-    );
+    if (version !== 2)
+      database.sqlite.exec(
+        "CREATE INDEX runs_pending_launch ON runs(created_at, id) WHERE status = 'QUEUED'",
+      );
+    database.sqlite.exec(`
+      CREATE TABLE opencode_go_plans (
+        run_id TEXT NOT NULL REFERENCES runs(id),
+        iteration INTEGER NOT NULL CHECK (iteration >= 2),
+        response TEXT CHECK (response IS NULL OR json_valid(response)),
+        PRIMARY KEY (run_id, iteration)
+      ) STRICT;
+      PRAGMA user_version = 3;
+    `);
   });
 }

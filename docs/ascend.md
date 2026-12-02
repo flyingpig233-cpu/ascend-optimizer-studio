@@ -20,11 +20,25 @@ STUDIO_PYTHON=/path/to/ascend-venv/bin/python sh deploy/collector.sh --probe
 
 ## 真实 Benchmark Worker
 
-在服务环境设置 `STUDIO_MODE=ascend`、两种独立令牌及 `STUDIO_PYTHON`。在 **Configuration** 选择已在设备探测中确认的 `ascend-N`，Operator 设为 `vector-add`。内置 Worker 仅做一轮基线与预分配输出对照：固定种子输入，使用配置的数值容差，与 CPU 参考逐 Shape 验证；每个实际 NPU 提交后同步设备，再记录平均墙钟耗时（µs，**包含 dispatch 与同步，不等同于 msProf kernel 时间**）和元素吞吐量。测量使用同一 dtype、shape、warmup、repeat、设备型号及 CANN 版本，没有真实测量时不会生成有效性能证据。新变体必须通过正确性、完整 Benchmark 且至少改善 0.5% 才被内置 Worker 验收。版本推广仍由该 Run 的 `auto_promote` 决定。内置 Worker 不调用 LLM；模型配置供接入的优化 Agent 使用。
+在服务环境设置 `STUDIO_MODE=ascend`、两种独立令牌及 `STUDIO_PYTHON`。在 **Configuration** 选择已探测到的 `ascend-N`，Operator 设为 `vector-add`。内置 Worker 先建立 eager TorchNPU 基线；选 OpenCode Go 时生成原生 AscendC 候选，非 Go 时保留预分配输出和显式 ATen 对照。每轮只验证一个候选，受 `max_iterations` 限制（设为 `1` 则只测基线），方向耗尽即结束。
+
+进化流程参考 [AscendC-Kernel-Agent 的评分流水线](https://gitcode.com/qq_41667743/AscendC-Kernel-Agent/blob/a1a440560a32e12853c0e89dcd0dad7fb90d017e/scoring/score.sh)。Studio 会保存每轮的源码、构建、正确性、Benchmark 和决策证据；失败候选不替换已验证的最优版本。内置 Worker 从最小 Shape 开始，用两个固定种子的 CPU 参考逐 Shape 校验配置的 dtype 和数值容差。通过后才在同一设备和 CANN 版本上按配置的 warmup 和 repeat 计时。每次提交后同步设备，耗时为平均墙钟时间（µs，**包含 dispatch 与同步，不等同于 msProf kernel 时间**），吞吐量为元素/秒。
+
+新候选的所有 Shape 都有可比较的测量，且平均耗时比当前已验证的最优版本至少低 0.5%，才会被接受；是否更新 Studio 的选中版本仍由 `auto_promote` 决定。恢复时复用已落入 outbox 的阶段结果，并继续沿原谱系搜索。升级前请结束旧版内置 Ascend Worker 的活动 Run；已完成 Run 的历史证据保留不变。
+
+在 **Configuration → OpenCode Go** 验证订阅密钥，再选择 Go 模型。真实 Run 按其不可变的 `opencode-go/<model-id>` 快照推理：API 仅发送目标、基准配置、设备型号和已提交的实验结果，密钥不进入 Worker。模型生成公开假设和验证步骤，并从注册的分块大小与最大核数中选一组。Studio 将参数渲染成 `candidate.asc`，不执行任意模型文本。方案和源码分别可在 Agent Live 和实验制品中查看。Fake Run 不消耗 Go 额度。
+
+原生生成要求 Atlas A2/A3（`dav-2201`，TorchNPU 报告 `Ascend910B*` 或 `Ascend910_93*`）、兼容的 TorchNPU、CANN 9.0+、`bisheng` 在 Worker PATH 上，dtype 选 `float16` 或 `float32`。参考 [官方 `.asc` 动态库直调样例](https://github.com/mirror-cann/asc-devkit/blob/master/examples/01_simd_cpp_api/02_features/04_compile/02_dynamic_library_compile/README_en.md)。Worker 在候选工作区编译并保存共享库及 `build.log`，在 TorchNPU 当前流提交内核，尾块使用 [DataCopyPad](https://www.hiascend.com/developer/techArticles/20250627-1) 只搬运有效元素；构建失败或逐 Shape 正确性失败的候选不做性能验收。不满足工具链条件时不会发送模型请求。
+
+规划按 Run 和轮次保存结果，重试不会重复调用模型；若 API 在请求发出后、保存结果前退出，该轮会明确失败，不自动重发可能已计费的请求。`max_tokens` 从实际回报的用量扣减，发请求前预留输入预算并限制输出；预算不足时结束搜索。Go 鉴权失败或返回无效方案时记录失败原因，不回退成内置方案。
+
+慢推理期间仍可暂停或恢复；已发出的请求继续等待，不因暂停而重发，方案与用量在恢复后才进入 Worker 流程。
 
 Worker 由 Bubblewrap 以只读 Python 源码和允许的依赖运行，工作目录 `STUDIO_WORK_DIR` 可写；TorchNPU 必须能读取允许的 CANN/解释器路径和 Ascend 设备节点。Studio 按主机 Chip Logic ID 分配锁和设备，不向 Worker 转发改变设备编号的环境变量；以真实探测结果选择编号，不用 `ascend-00` 等别名。隔离策略不会授予设备访问权限，需由部署方为运行账号配置驱动访问组。
 
 将现有 Agent 接入时，在 Supervisor 服务中设置 `STUDIO_ASCEND_WORKER_MODULE` 为 Python 模块名，`STUDIO_ASCEND_WORKER_PATH` 为单独的只读模块目录。使用 `agent.worker.ManagedWorker.from_environment().run("ascend", optimize)` 接管检查点、心跳、持久化和结束边界；自定义 Worker 必须用 `checkpoint(False)` 响应暂停，在耗时任务间持久化进展，并根据配置限制执行。`worker.publisher` 仅发送 [Telemetry 事件](telemetry.md)。不要直接写 Studio 数据库，不要输出模型私有推理或令牌。默认最大发送单件 1 MiB，大型 profiler 导出保留在 Worker 工作区并发送精简摘要或分件。
+
+自定义 Worker 可在 `optimize(worker)` 中调用 `agent.evolution.evolve(worker, create_backend)`，复用门禁和续跑逻辑。`create_backend` 返回 `agent.evolution.Backend`：提供实际设备型号和 CANN 版本，由 `propose(incumbent, history)` 返回未试过的策略名或 `None`（已无方向），再用 `candidate(strategy)` 提供源码快照和构建、正确性、Benchmark 回调。规划和候选读取需可重放，回调收到各自的持久工作目录；构建输出需可在进程重启后使用。候选独有的运行失败抛出 `CandidateError`，设备或环境前置条件失败抛出 `WorkerError`。可选的 `Candidate.profile` 在候选通过性能门槛后返回其 msProf 导出路径，Studio 会登记实际解析出的 `profile.json`；采集失败会记录在事件里，不伪造 Profiling 数据。
 
 ## 解析 msProf 导出
 

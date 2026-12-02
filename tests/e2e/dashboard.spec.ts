@@ -7,12 +7,20 @@ import { expect, test } from "@playwright/test";
 import { createApp } from "../../apps/api/src/app";
 import { defaultConfig, settings } from "../../packages/shared/src/config";
 import { workerTelemetryToken } from "../../packages/shared/src/credentials";
+import {
+  fixtureGoFetch,
+  fixtureGoKey,
+  fixtureGoModel,
+} from "../support/opencode-go";
 import { startStudio } from "../support/studio";
 
 const runId = "dashboard_fixture";
 const play = promisify(execFile);
 
-async function fixture(authenticated = false) {
+async function fixture(
+  authenticated = false,
+  appOptions?: Parameters<typeof createApp>[1],
+) {
   const root = mkdtempSync(join(tmpdir(), "studio-browser-"));
   const workspace = mkdtempSync(join(root, "worker-"));
   const opts = settings({
@@ -24,7 +32,7 @@ async function fixture(authenticated = false) {
         }
       : {}),
   });
-  const { app, repo } = createApp(opts);
+  const { app, repo } = createApp(opts, appOptions);
   const address = await app.listen({ host: "127.0.0.1", port: 0 });
   const run = () => {
     const row = repo.createRun(
@@ -224,6 +232,65 @@ test("controls an isolated worker and restores live updates after the backend re
     await expect(
       page.locator(".ops-current-run").getByText("STOPPED", { exact: true }),
     ).toBeVisible();
+  } finally {
+    await fx.close();
+  }
+});
+
+test("configures OpenCode Go, persists the selected model and removes the key", async ({
+  page,
+}) => {
+  const fx = await fixture(true, { opencodeGoFetch: fixtureGoFetch });
+  try {
+    await page.goto(fx.address + "/configuration");
+    await page.getByLabel("Operator token").fill(fx.operatorToken);
+    await page.getByRole("button", { name: "Connect", exact: true }).click();
+    const key = page.getByLabel("OpenCode Go API key");
+    await key.fill("oc_sk_revoked_fixture");
+    await page.getByRole("button", { name: "Verify and save key" }).click();
+    await expect(
+      page.getByText("OpenCode Go rejected the API key."),
+    ).toBeVisible();
+    await expect(
+      page.getByText("Not connected", { exact: true }),
+    ).toBeVisible();
+
+    await key.fill(fixtureGoKey);
+    await page.getByRole("button", { name: "Verify and save key" }).click();
+    await expect(page.getByText("Key stored on server")).toBeVisible();
+    await expect(key).toHaveValue("");
+    await expect(page.getByText("100% used · Limit reached")).toBeVisible();
+
+    const provider = page.getByRole("combobox", { name: "Model provider" });
+    const model = page.getByRole("combobox", {
+      name: "Agent model",
+      exact: true,
+    });
+    const modelId = "opencode-go/" + fixtureGoModel.id;
+    await provider.selectOption({ label: "OpenCode Go" });
+    await model.selectOption(modelId);
+    await page
+      .getByRole("button", { name: "Save defaults", exact: true })
+      .click();
+    await expect(page.getByText("Default configuration saved.")).toBeVisible();
+
+    await page.reload();
+    await expect(provider).toHaveValue("go");
+    await expect(model).toHaveValue(modelId);
+    await expect(key).toHaveValue("");
+    await page.getByRole("button", { name: "Check usage" }).click();
+    await expect(
+      page.getByText("Go subscription access verified."),
+    ).toBeVisible();
+    await page.setViewportSize({ width: 390, height: 844 });
+    await page.getByRole("button", { name: "Remove key" }).click();
+    await expect(
+      page.getByText("Not connected", { exact: true }),
+    ).toBeVisible();
+    await expect(page.getByRole("button", { name: "Check usage" })).toHaveCount(
+      0,
+    );
+    await expect(model).toHaveValue(modelId);
   } finally {
     await fx.close();
   }

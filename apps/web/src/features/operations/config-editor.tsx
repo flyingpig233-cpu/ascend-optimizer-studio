@@ -4,6 +4,7 @@ import { Button, Card, ErrorState, Pager, shortId } from "../../components/ui";
 import { api, refresh, useApi } from "../../lib/api";
 import { useRun } from "../../lib/selection";
 import type { DeviceRow, Page, RunRow, StudioConfig } from "../../lib/types";
+import { AgentModelFields } from "./llm-config";
 
 const manualDevice = "@manual";
 const dtypes = [
@@ -264,15 +265,10 @@ export function ConfigEditor({ config }: { config: StudioConfig }) {
                 maxLength={120}
               />
             </Field>
-            <Field label="Agent model">
-              <input
-                className="input"
-                name="agent_model"
-                defaultValue={config.agent_model}
-                required
-                maxLength={120}
-              />
-            </Field>
+            <AgentModelFields
+              key={config.agent_model}
+              defaultModel={config.agent_model}
+            />
             <div className="ops-span">
               <Field label="Objective">
                 <textarea
