@@ -3,7 +3,10 @@
 import os
 
 from agent import ascend_worker
-from agent.evolution import Candidate
+from agent.evolution import Candidate, evolve
+from agent.worker import ManagedWorker
+from package_cdistgrad import RECIPES
+from studio_ict_worker import _CdistGradBackend, _workloads
 
 
 class _DeviceFixture(ascend_worker._VectorAddBackend):
@@ -56,6 +59,26 @@ class _DeviceFixture(ascend_worker._VectorAddBackend):
                          lambda _workspace: self.benchmark(None, False))
 
 
+class _CdistGradFixture(_CdistGradBackend):
+    cann_version = "9.1.0-beta.3"
+
+    def __init__(self, worker):
+        self.worker = worker
+        self.device, self.bench = _workloads(worker.config)
+        self.recipes = {recipe["name"]: recipe for recipe in RECIPES[self.bench["dtype"]]}
+        self.measurement = _DeviceFixture(worker)
+        self.measurement.device_model = self.device_model
+        self.measurement.cann_version = self.cann_version
+
+    def candidate(self, strategy):
+        candidate = strategy != "baseline"
+        return Candidate(self.recipes[strategy]["description"], f"// fixture {strategy}\n", "candidate.h", "cpp",
+                         lambda _: "Fixture build, not a BiSheng result",
+                         lambda _: self.measurement.correctness(None, candidate),
+                         lambda _: self.measurement.benchmark(None, candidate))
+
+
 if __name__ == "__main__":
-    ascend_worker._VectorAddBackend = _DeviceFixture
-    raise SystemExit(ascend_worker.main())
+    worker = ManagedWorker.from_environment()
+    backend = _CdistGradFixture if worker.config["operator"] == "cdistgrad" else _DeviceFixture
+    raise SystemExit(worker.run("ascend", lambda current: evolve(current, lambda: backend(current))))

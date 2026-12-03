@@ -1,10 +1,10 @@
 # Linux 服务器部署
 
-推荐生产拓扑：客户端 → TLS 反向代理 → loopback Fastify；Supervisor 和采集器独立由 systemd 管理。Vite 只用于开发。需要 Node.js 22.13+、pnpm 10 或 Corepack、Python 3.10+、uv、Bubblewrap、util-linux。选择没有其它服务凭证的专用账号和数据目录，数据文件保存在本地文件系统，不要放到 NFS 上。
+推荐生产拓扑：客户端 → TLS 反向代理 → loopback Fastify；Supervisor 和采集器独立由 systemd 管理。Vite 只用于开发。需要 Node.js 22.13+、pnpm 10 或 Corepack、Python 3.10+、uv、支持 `--disable-userns` 的 Bubblewrap、util-linux。选择没有其它服务凭证的专用账号和数据目录，数据文件保存在本地文件系统，不要放到 NFS 上。
 
 ## 构建与接入 systemd
 
-1. 创建 `ascend-studio` 专用系统用户/组。将源代码放到 `/opt/ascend-optimizer-studio`，用构建用户执行 `bash deploy/setup.sh`；确保运行用户可读发布目录，发布目录不由 Agent 写入。若系统 Python 版本不合适，设置 `STUDIO_BOOTSTRAP_PYTHON` 为受支持的系统解释器。
+1. 创建 `ascend-studio` 专用系统用户/组。将源代码放到 `/opt/ascend-optimizer-studio`，用构建用户执行 `bash deploy/setup.sh`；确保运行用户可读发布目录，发布目录不由 Agent 写入。若系统 Python 版本不合适，设置 `STUDIO_BOOTSTRAP_PYTHON` 为受支持的系统解释器。若 Bubblewrap 不在系统目录，在构建环境和 Supervisor 的 `studio.env` 中都将 `STUDIO_BWRAP` 设为受信任的 Bubblewrap 绝对路径。
 2. 复制 [studio.env.example](../deploy/studio.env.example) 到 `/etc/ascend-studio/studio.env`，只允许 root 读取（`0600`）。分别使用 `openssl rand -hex 32` 生成两个不同随机值，设为 `STUDIO_OPERATOR_TOKEN` 和 `STUDIO_TELEMETRY_TOKEN`；不要把令牌放到 Git 或反向代理 URL。部署前按 [Ascend 环境](ascend.md) 验证设备并填写 CANN 路径，或保留 `STUDIO_MODE=fake`。
 3. 在发布目录安装 units 并启动：
 

@@ -40,6 +40,32 @@ Worker 由 Bubblewrap 以只读 Python 源码和允许的依赖运行，工作�
 
 自定义 Worker 可在 `optimize(worker)` 中调用 `agent.evolution.evolve(worker, create_backend)`，复用门禁和续跑逻辑。`create_backend` 返回 `agent.evolution.Backend`：提供实际设备型号和 CANN 版本，由 `propose(incumbent, history)` 返回未试过的策略名或 `None`（已无方向），再用 `candidate(strategy)` 提供源码快照和构建、正确性、Benchmark 回调。规划和候选读取需可重放，回调收到各自的持久工作目录；构建输出需可在进程重启后使用。候选独有的运行失败抛出 `CandidateError`，设备或环境前置条件失败抛出 `WorkerError`。可选的 `Candidate.profile` 在候选通过性能门槛后返回其 msProf 导出路径，Studio 会登记实际解析出的 `profile.json`；采集失败会记录在事件里，不伪造 Profiling 数据。
 
+## ICT CdistGrad
+
+`integrations/ict` 可把 ICT 的 `p=2` FullM 内核直调题目接入 Studio。需要 Ascend 910B3、已加载的 CANN Toolkit/AscendC 编译工具链、CMake 和 C++17 编译器；CdistGrad 不依赖 TorchNPU。用含固定 ops-math 提交的 checkout 打包可信源码和 ICT 补丁，目标目录必须是新的独立目录：
+
+```sh
+python3 integrations/ict/package_cdistgrad.py ../ICT "$OPS_MATH_CHECKOUT" "$CDISTGRAD_INTEGRATION_DIR"
+```
+
+在 **Supervisor** 的服务环境中设置 `STUDIO_ASCEND_WORKER_MODULE=studio_ict_worker`、`STUDIO_ASCEND_WORKER_PATH=$CDISTGRAD_INTEGRATION_DIR`，排空活动 Run 后重启 Supervisor。其它 operator 仍走内置 Ascend Worker。创建 Run 时设 `operator: cdistgrad`、选可用的 `ascend-N`，shape 以 `[B,P,R,M]` 表示（例如 `[1,3,17,7]`）。支持 `float32` 和 `float16`；`M` 不超过 4096，`B*P*R*M` 不超过 4194304。
+
+每轮独立编译一个固定提交的内核配方。FP32 可验证上游、合并 `x2` DMA、有界除法和单块 `x2` 复用；FP16 可对比有界除法基线与批量 DMA。每个 shape 先过两个固定种子的 FP64 对照，再用 ACL 流事件测量配置次数的单次平均耗时（吞吐量为输出元素/秒）。正确性未过则不计时。选择 **OpenCode Go** 时，API 在基线通过后让模型从当前 dtype 未测试的配方中选一个，不执行模型输出的代码；使用本地规划时则按注册顺序搜索。两种规划都继承 Studio 的预算、证据和选优规则，不代表 ACLNN 或赛方验收。
+
+### 全自动优化：生成、真机验证和选优
+
+给 Studio 独占分配一张 Ascend 910B3；先用 `npu-smi info -m` 确认物理设备号、Chip Logic ID 与 `/dev/davinciN` 一致。使用新版本的 `package_cdistgrad.py` 重新打包上述 ICT 集成，并更新 Supervisor 的 `STUDIO_ASCEND_WORKER_PATH`。给 **API 和 Supervisor** 同时设置 `STUDIO_CDISTGRAD_AUTO_DEVICES=ascend-N`（多个设备用逗号分隔），排空 Studio 的活动 Run 后重启服务。该设备清单默认为空。Studio 锁只协调 Studio 的 Run，不会排除外部训练或推理任务；不要填共享或正在运行其它任务的卡。
+
+在 **Configuration → Optimize CdistGrad automatically** 选择已验证的 **OpenCode Go** 模型和预留设备，设置 `[B,P,R,M]` shapes，再点 **Start automatic optimization**。FP32 固定不变；`max_iterations` 含基线，设为 `1` 时不会调用模型。勾选 **Auto-promote accepted candidates** 才更新选中版本。
+
+Studio 先建立真机基线，之后将已验证最优源代码的 `ComputeForJ` 函数体和已提交结果交给模型。模型生成新的 UB 向量计算语句，而不是选择配方；Studio 验证语句并重建 AscendC 源码，固定内存索引、操作长度和零距离分支。编译与真机评测各在独立的无网络沙箱中进行，不带 Run 凭据；评测只映射分配的加速卡及驱动所需节点，使用可信 harness 做 FP64 对照和 ACL 流事件计时。正确性未过不计时；未达到 0.5% 提升不替换已验证最优。源码、构建、正确性、性能和决策可在 **Experiments** 查看。此模式不执行任意模型 C++；完整函数体的自由生成仍使用仅编译入口。
+
+### 生成候选，仅编译
+
+在 **Configuration** 点 **Generate + compile CdistGrad**，选择 **OpenCode Go** 模型，然后点 **Generate and compile**。等价 API 配置为 `operator: cdistgrad-compile`、`device_id: compiler`、`float32`、`auto_promote: false`。`[B,P,R,M]` shape 和容差只供模型参考。`compiler` 是串行的 CPU 编译槽，不是 NPU。
+
+模型为固定提交的 `ComputeForJ` 生成替换代码。可信 Worker 通过管道把候选交给 detached host，host 启动独立的无网络沙箱；编译器不接触 Run 工作区、令牌或 NPU 设备。只编译内核目标，不执行或保留生成的二进制。Experiments 和制品可查看源码、编译结果和诊断日志。`BUILT` 表示待审，不表示通过正确性、获得加速或可晋升。普通 `cdistgrad` 配方 Run 不受影响。
+
 ## 解析 msProf 导出
 
 在 Ascend 服务器上用 [MindStudio Profiler 指南](https://www.hiascend.com/document/detail/en/mindstudio/2600/TITools/msProf/docs/en/getting_started/quick_start.md) 对实际 workload 导出报告。解析可在没有 NPU 的机器运行：

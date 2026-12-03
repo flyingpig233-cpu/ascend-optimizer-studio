@@ -5,7 +5,54 @@ import { setTimeout as sleep } from "node:timers/promises";
 import { expect, it } from "vitest";
 import { isHostAlive, signalHost } from "../../apps/supervisor/src/host/index";
 import { defaultConfig } from "../../packages/shared/src/config";
+import { cdistGradAutoOperator } from "../../packages/shared/src/workloads";
 import { eventually, startStudio } from "../support/studio";
+
+it("keeps automatic CdistGrad off unreserved hardware at HTTP and Supervisor admission", async () => {
+  const fx = await startStudio({ mode: "ascend" });
+  const config = {
+    ...defaultConfig,
+    operator: cdistGradAutoOperator,
+    device_id: "ascend-3",
+    agent_model: "opencode-go/test",
+    benchmark: {
+      ...defaultConfig.benchmark,
+      dtype: "float32" as const,
+      shapes: [[1, 3, 17, 8]],
+    },
+  };
+  try {
+    for (const shapes of [
+      [[3, 17, 7]],
+      [[1, 1, 1, 4097]],
+      [[2, 32, 1024, 128]],
+    ]) {
+      const response = await fx.post("/runs", {
+        config: { ...config, benchmark: { ...config.benchmark, shapes } },
+      });
+      expect(response.status).toBe(400);
+      expect(await response.json()).toMatchObject({
+        issues: [
+          expect.objectContaining({ path: ["config", "benchmark", "shapes"] }),
+        ],
+      });
+    }
+    const response = await fx.post("/runs", { config });
+    expect(response.status).toBe(409);
+    expect((await response.json()).error).toContain("Studio-reserved");
+    expect(fx.repo().listRuns({ limit: 20, offset: 0 })).toEqual([]);
+    expect(
+      await fx.ipc({
+        action: "start",
+        run_id: "unreserved-auto",
+        mode: "ascend",
+        config,
+      }),
+    ).toMatchObject({ ok: false, statusCode: 409 });
+  } finally {
+    await fx.close();
+  }
+});
 
 it("guards one device, controls a running worker, then reattaches after supervisor and backend restart", async () => {
   const fx = await startStudio({ fakeStep: "0.08" });

@@ -4,6 +4,7 @@ import http.client
 import json
 import os
 from concurrent.futures import Future
+from dataclasses import dataclass
 from threading import Thread
 from urllib.parse import urlsplit
 
@@ -16,7 +17,14 @@ MODEL_PREFIX = "opencode-go/"
 _PATH = "/internal/v1/agent/opencode-go/plan"
 
 
-def _request(run_id: str, iteration: int) -> dict:
+@dataclass(frozen=True)
+class CodegenProposal:
+    body: str
+    hypothesis: str
+    steps: list[str]
+
+
+def _request(run_id: str, payload: dict[str, int | str]) -> dict:
     url = urlsplit(os.environ["STUDIO_TELEMETRY_URL"])
     connection_type = http.client.HTTPSConnection if url.scheme == "https" else http.client.HTTPConnection
     headers = {
@@ -24,7 +32,7 @@ def _request(run_id: str, iteration: int) -> dict:
         "X-Studio-Run-Id": run_id,
         "Content-Type": "application/json",
     }
-    body = json.dumps({"iteration": iteration})
+    body = json.dumps(payload, ensure_ascii=False).encode("utf-8")
     connection = connection_type(url.hostname, url.port, timeout=32)
     try:
         connection.request("POST", url.path.rstrip("/") + _PATH, body=body, headers=headers)
@@ -47,10 +55,10 @@ def _request(run_id: str, iteration: int) -> dict:
     return result
 
 
-def _await_reply(worker: ManagedWorker, iteration: int) -> dict:
+def _await_reply(worker: ManagedWorker, payload: dict[str, int | str]) -> dict:
     def collect(result: Future[dict]) -> None:
         try:
-            result.set_result(_request(worker.run_id, iteration))
+            result.set_result(_request(worker.run_id, payload))
         except BaseException as error:
             result.set_exception(error)
 
@@ -71,18 +79,44 @@ def _await_reply(worker: ManagedWorker, iteration: int) -> dict:
                 raise WorkerError("Could not reach Studio's OpenCode Go planner") from error
 
 
-def request_plan(worker: ManagedWorker, iteration: int) -> Proposal | None:
+def _request_proposal(worker: ManagedWorker, iteration: int, *, source: str | None = None) -> dict | None:
     # The API plans from committed evidence, not producer-local events.
     worker.checkpoint(False)
     while not worker.publisher.flush(0.1):
         worker.checkpoint(False)
     if worker.publisher.delivery_failures():
         raise WorkerError("OpenCode Go planning requires the preceding evidence to be accepted by Studio")
-    reply = _await_reply(worker, iteration)
+    payload: dict[str, int | str] = {"iteration": iteration}
+    if source is not None:
+        payload["source"] = source
+    reply = _await_reply(worker, payload)
     if "usage" in reply:
         worker.publisher.publish("agent.usage.updated", reply["usage"],
                                  event_id=stable_id(worker.run_id, f"opencode-go/usage/{iteration}"))
     if "error" in reply:
         raise WorkerError(reply["error"])
-    plan = reply["plan"]
+    if "plan" not in reply or (reply["plan"] is not None and not isinstance(reply["plan"], dict)):
+        raise WorkerError("Studio returned an invalid OpenCode Go planner response")
+    return reply["plan"]
+
+
+def request_plan(worker: ManagedWorker, iteration: int) -> Proposal | None:
+    plan = _request_proposal(worker, iteration)
     return None if plan is None else Proposal(plan["strategy"], plan["hypothesis"], plan["steps"])
+
+
+def request_codegen(worker: ManagedWorker, iteration: int, source: str | None = None) -> CodegenProposal | None:
+    """Request code generation; auto uses committed evidence instead of a caller-supplied body."""
+    plan = _request_proposal(worker, iteration, source=source)
+    if plan is None:
+        return None
+    if (
+        plan.keys() != {"body", "hypothesis", "steps"}
+        or not isinstance(plan["body"], str)
+        or (source is not None and not plan["body"].strip())
+        or not isinstance(plan["hypothesis"], str)
+        or not isinstance(plan["steps"], list)
+        or not all(isinstance(step, str) for step in plan["steps"])
+    ):
+        raise WorkerError("Studio returned an invalid OpenCode Go code generation plan")
+    return CodegenProposal(plan["body"], plan["hypothesis"], plan["steps"])

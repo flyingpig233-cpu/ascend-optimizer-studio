@@ -1,5 +1,10 @@
 import { useState } from "react";
 import type { FormEvent, ReactNode } from "react";
+import {
+  cdistGradAutoOperator,
+  cdistGradCompileOperator,
+  cdistGradCompilerSlot,
+} from "../../../../../packages/shared/src/workloads";
 import { Button, Card, ErrorState, Pager, shortId } from "../../components/ui";
 import { api, refresh, useApi } from "../../lib/api";
 import { useRun } from "../../lib/selection";
@@ -61,7 +66,8 @@ function DevicePicker({ defaultId }: { defaultId: string }) {
   const [offset, setOffset] = useState(0);
   const query = useApi<Page<DeviceRow>>(`/devices?offset=${offset}`);
   const devices = query.data?.items.filter(
-    (device) => device.source !== "host",
+    (device) =>
+      device.source !== "host" && device.device_id !== cdistGradCompilerSlot,
   );
   const discovered = devices?.some((device) => device.device_id === id);
   return (
@@ -194,6 +200,29 @@ function readConfig(values: FormData): StudioConfig {
 
 export function ConfigEditor({ config }: { config: StudioConfig }) {
   const { selectRun } = useRun();
+  const { data: health } = useApi<{
+    mode: "fake" | "ascend";
+    cdistgrad_auto_devices: string[];
+  }>("/system/health");
+  const [operator, setOperator] = useState(config.operator);
+  const [objective, setObjective] = useState(config.objective);
+  const [shapes, setShapes] = useState(JSON.stringify(config.benchmark.shapes));
+  const automatic = operator.trim() === cdistGradAutoOperator;
+  const compileOnly = operator.trim() === cdistGradCompileOperator;
+  const autoDevices = health?.cdistgrad_auto_devices ?? [];
+  const unavailable = automatic && !autoDevices.length;
+
+  function selectGenerated(
+    target: typeof cdistGradAutoOperator | typeof cdistGradCompileOperator,
+  ) {
+    setOperator(target);
+    setObjective(
+      target === cdistGradAutoOperator
+        ? "Reduce CdistGrad p=2 FP32 latency while matching the FP64 reference."
+        : "Generate a new CdistGrad p=2 FP32 ComputeForJ candidate for review.",
+    );
+    setShapes("[[1,3,17,8],[1,3,5123,7]]");
+  }
   const [pending, setPending] = useState<Action | null>(null);
   const [notice, setNotice] = useState<{
     message: string;
@@ -260,21 +289,53 @@ export function ConfigEditor({ config }: { config: StudioConfig }) {
               <input
                 className="input"
                 name="operator"
-                defaultValue={config.operator}
+                value={operator}
+                onChange={(event) => setOperator(event.target.value)}
                 required
                 maxLength={120}
               />
             </Field>
+            {health?.mode === "ascend" && (
+              <div className="ops-span ops-actions">
+                {!automatic && (
+                  <Button
+                    type="button"
+                    variant="outline"
+                    onClick={() => selectGenerated(cdistGradAutoOperator)}
+                    disabled={!autoDevices.length}
+                  >
+                    Optimize CdistGrad automatically
+                  </Button>
+                )}
+                {!compileOnly && (
+                  <Button
+                    type="button"
+                    variant="outline"
+                    onClick={() => selectGenerated(cdistGradCompileOperator)}
+                  >
+                    Generate + compile CdistGrad
+                  </Button>
+                )}
+                {!autoDevices.length && (
+                  <p className="ops-field-note">
+                    Automatic optimization requires a Studio-reserved Ascend
+                    910B3.
+                  </p>
+                )}
+              </div>
+            )}
             <AgentModelFields
               key={config.agent_model}
               defaultModel={config.agent_model}
+              requireGo={automatic || compileOnly}
             />
             <div className="ops-span">
               <Field label="Objective">
                 <textarea
                   className="input ops-textarea"
                   name="objective"
-                  defaultValue={config.objective}
+                  value={objective}
+                  onChange={(event) => setObjective(event.target.value)}
                   required
                   maxLength={2000}
                   rows={3}
@@ -282,7 +343,54 @@ export function ConfigEditor({ config }: { config: StudioConfig }) {
               </Field>
             </div>
             <div className="ops-span">
-              <DevicePicker defaultId={config.device_id} />
+              {compileOnly ? (
+                <>
+                  <input
+                    type="hidden"
+                    name="device_id"
+                    value={cdistGradCompilerSlot}
+                  />
+                  <p className="ops-field-note">
+                    Use OpenCode Go. Generated C++ is compiled offline for
+                    review; no NPU is allocated or used.
+                  </p>
+                </>
+              ) : automatic ? (
+                <>
+                  {autoDevices.length > 0 && (
+                    <Field label="Reserved device">
+                      <select
+                        className="select"
+                        name="device_id"
+                        defaultValue={
+                          autoDevices.includes(config.device_id)
+                            ? config.device_id
+                            : autoDevices[0]
+                        }
+                      >
+                        {autoDevices.map((id) => (
+                          <option key={id} value={id}>
+                            {id}
+                          </option>
+                        ))}
+                      </select>
+                    </Field>
+                  )}
+                  <p className="ops-field-note">
+                    FP32 candidates are built offline. Only candidates that pass
+                    the NPU correctness gate are timed and eligible for
+                    promotion.
+                  </p>
+                </>
+              ) : (
+                <DevicePicker
+                  defaultId={
+                    config.device_id === cdistGradCompilerSlot
+                      ? ""
+                      : config.device_id
+                  }
+                />
+              )}
             </div>
           </div>
         </Card>
@@ -292,9 +400,18 @@ export function ConfigEditor({ config }: { config: StudioConfig }) {
         >
           <div className="ops-config-fields">
             <Numeric
+              key={
+                compileOnly ? "compiler" : automatic ? "automatic" : "device"
+              }
               label="Max iterations"
               name="max_iterations"
-              value={config.max_iterations}
+              value={
+                compileOnly && config.operator !== cdistGradCompileOperator
+                  ? 1
+                  : automatic && config.operator !== cdistGradAutoOperator
+                    ? Math.max(3, config.max_iterations)
+                    : config.max_iterations
+              }
               min={1}
               max={1000}
             />
@@ -312,19 +429,29 @@ export function ConfigEditor({ config }: { config: StudioConfig }) {
               min={1}
               max={100000000}
             />
-            <label className="ops-checkbox">
-              <input
-                type="checkbox"
-                name="auto_promote"
-                defaultChecked={config.auto_promote}
-              />
-              <span>Auto-promote accepted candidates</span>
-            </label>
+            {!compileOnly && (
+              <label className="ops-checkbox" key={automatic ? "auto" : "run"}>
+                <input
+                  type="checkbox"
+                  name="auto_promote"
+                  defaultChecked={
+                    automatic && config.operator !== cdistGradAutoOperator
+                      ? true
+                      : config.auto_promote
+                  }
+                />
+                <span>Auto-promote accepted candidates</span>
+              </label>
+            )}
           </div>
         </Card>
         <Card
-          title="Benchmark"
-          caption="Define the inputs and how often to measure them."
+          title={compileOnly ? "Generation context" : "Benchmark"}
+          caption={
+            compileOnly
+              ? "Provide [B,P,R,M] shapes to the model. No measurements are taken."
+              : "Define the inputs and how often to measure them."
+          }
         >
           <div className="ops-config-fields">
             <div className="ops-span">
@@ -333,48 +460,82 @@ export function ConfigEditor({ config }: { config: StudioConfig }) {
                   className="input mono ops-textarea"
                   name="shapes"
                   rows={3}
-                  defaultValue={JSON.stringify(config.benchmark.shapes)}
+                  value={shapes}
+                  onChange={(event) => setShapes(event.target.value)}
                   aria-describedby="ops-shapes-help"
                   required
                 />
               </Field>
               <p className="ops-field-note" id="ops-shapes-help">
-                Enter a JSON array of dimension arrays, e.g. [[4096], [64,
-                128]].
+                {automatic || compileOnly
+                  ? "Enter [B,P,R,M] shapes, e.g. [[1,3,17,8]]."
+                  : "Enter a JSON array of dimension arrays, e.g. [[4096], [64,128]]."}
               </p>
             </div>
-            <Field label="Data type">
-              <select
-                className="select mono"
-                name="dtype"
-                defaultValue={config.benchmark.dtype}
-              >
-                {dtypes.map((dtype) => (
-                  <option key={dtype} value={dtype}>
-                    {dtype}
-                  </option>
-                ))}
-              </select>
-            </Field>
-            <Numeric
-              label="Warmup count"
-              name="warmup_count"
-              value={config.benchmark.warmup_count}
-              min={0}
-              max={1000}
-            />
-            <Numeric
-              label="Repeat count"
-              name="repeat_count"
-              value={config.benchmark.repeat_count}
-              min={1}
-              max={10000}
-            />
+            {compileOnly ? (
+              <>
+                <p className="ops-field-note">
+                  Compile target: Ascend 910B3, FP32.
+                </p>
+                <input type="hidden" name="dtype" value="float32" />
+                <input
+                  type="hidden"
+                  name="warmup_count"
+                  value={config.benchmark.warmup_count}
+                />
+                <input
+                  type="hidden"
+                  name="repeat_count"
+                  value={config.benchmark.repeat_count}
+                />
+              </>
+            ) : (
+              <>
+                <Field label="Data type">
+                  <select
+                    key={automatic ? "float32" : "all"}
+                    className="select mono"
+                    name="dtype"
+                    defaultValue={
+                      automatic ? "float32" : config.benchmark.dtype
+                    }
+                  >
+                    {(automatic ? ["float32"] : dtypes).map((dtype) => (
+                      <option key={dtype} value={dtype}>
+                        {dtype}
+                      </option>
+                    ))}
+                  </select>
+                </Field>
+                <Numeric
+                  label="Warmup count"
+                  name="warmup_count"
+                  value={config.benchmark.warmup_count}
+                  min={0}
+                  max={1000}
+                />
+                <Numeric
+                  label="Repeat count"
+                  name="repeat_count"
+                  value={config.benchmark.repeat_count}
+                  min={1}
+                  max={10000}
+                />
+              </>
+            )}
           </div>
         </Card>
         <Card
-          title="Correctness tolerance"
-          caption="Set the absolute and relative thresholds for numerical error."
+          title={
+            compileOnly
+              ? "Numerical tolerance context"
+              : "Correctness tolerance"
+          }
+          caption={
+            compileOnly
+              ? "Context for code generation only; correctness is not tested."
+              : "Set the absolute and relative thresholds for numerical error."
+          }
         >
           <div className="ops-config-fields">
             <Numeric
@@ -406,12 +567,22 @@ export function ConfigEditor({ config }: { config: StudioConfig }) {
               type="submit"
               value="save"
               variant="outline"
-              disabled={pending !== null}
+              disabled={pending !== null || unavailable}
             >
               {pending === "save" ? "Saving…" : "Save defaults"}
             </Button>
-            <Button type="submit" value="start" disabled={pending !== null}>
-              {pending === "start" ? "Starting…" : "Start run"}
+            <Button
+              type="submit"
+              value="start"
+              disabled={pending !== null || unavailable}
+            >
+              {pending === "start"
+                ? "Starting…"
+                : compileOnly
+                  ? "Generate and compile"
+                  : automatic
+                    ? "Start automatic optimization"
+                    : "Start run"}
             </Button>
           </div>
           <label className="ops-checkbox">

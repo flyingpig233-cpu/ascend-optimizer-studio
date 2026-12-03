@@ -1,7 +1,7 @@
 import { spawn } from "node:child_process";
 import { once } from "node:events";
 import { accessSync, constants } from "node:fs";
-import { join } from "node:path";
+import { isAbsolute, join } from "node:path";
 
 export const systemPath = ["/usr/bin", "/bin", "/usr/local/bin"];
 export const lockConflict = 73;
@@ -19,6 +19,14 @@ export function findExecutable(name: string): string {
     }
   }
   throw new Error(`Required executable ${name} was not found`);
+}
+
+export function bubblewrapPath(): string {
+  const configured = process.env.STUDIO_BWRAP;
+  if (configured === undefined) return findExecutable("bwrap");
+  if (!isAbsolute(configured))
+    throw new Error("STUDIO_BWRAP must be an absolute path");
+  return configured;
 }
 
 // flock(2) locks the open file description inherited here, not the utility's PID.

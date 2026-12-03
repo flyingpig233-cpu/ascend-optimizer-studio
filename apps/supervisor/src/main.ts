@@ -4,6 +4,7 @@ import { fileURLToPath } from "node:url";
 import { z } from "zod";
 import { settings } from "../../../packages/shared/src/config";
 import { pythonFor } from "../../../packages/shared/src/python";
+import { bubblewrapPath } from "./host/linux";
 import { log } from "./log";
 import { Manager } from "./manager";
 import { acquireLeader, serve } from "./server";
@@ -24,8 +25,16 @@ async function main() {
     "Python with jsonschema is required. Install the Studio Python environment or set STUDIO_PYTHON.",
   );
   requireProgram(
-    "bwrap",
-    ["--unshare-user", "--ro-bind", "/", "/", "--", "/bin/true"],
+    bubblewrapPath(),
+    [
+      "--unshare-user",
+      "--disable-userns",
+      "--ro-bind",
+      "/",
+      "/",
+      "--",
+      "/bin/true",
+    ],
     "Bubblewrap with user namespaces must be available. The supervisor will not start unsandboxed workers.",
   );
   const heartbeatTimeoutMs = z.coerce

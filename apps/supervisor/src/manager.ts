@@ -3,12 +3,13 @@ import { join, resolve } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 import { isDeepStrictEqual } from "node:util";
 import type { Settings } from "../../../packages/shared/src/config";
-import { isDeviceForMode } from "../../../packages/shared/src/config";
+import { isDeviceForRun } from "../../../packages/shared/src/config";
 import { workerTelemetryToken } from "../../../packages/shared/src/credentials";
 import type {
   SupervisorRequest,
   SupervisorResponse,
 } from "../../../packages/shared/src/ipc";
+import { cdistGradAutoOperator } from "../../../packages/shared/src/workloads";
 import {
   isHostAlive,
   launchHost,
@@ -37,6 +38,7 @@ const killGrace = 2200;
 const launchGrace = 2800;
 const heartbeatFutureTolerance = 1000;
 const heartbeatDefaults = { startup: 9000, gap: 4000 };
+const autoDeviceRequired = "Select a Studio-reserved CdistGrad device";
 
 export class Manager {
   private readonly store: LeaseStore;
@@ -133,8 +135,13 @@ export class Manager {
     }
     if (request.mode !== this.config.mode)
       return bad(409, "Requested mode does not match this supervisor");
-    if (!isDeviceForMode(request.config.device_id, request.mode))
+    if (!isDeviceForRun(request.config, request.mode))
       return bad(400, "Device ID does not match the Studio mode");
+    if (
+      request.config.operator === cdistGradAutoOperator &&
+      !this.config.cdistGradAutoDevices.includes(request.config.device_id)
+    )
+      return bad(409, autoDeviceRequired);
     for (const run of this.leases.values())
       if (
         run.stage === "worker" &&
@@ -352,6 +359,13 @@ export class Manager {
     }
 
     const completed = this.completed(run);
+    if (
+      !completed &&
+      !run.stopping &&
+      run.config.operator === cdistGradAutoOperator &&
+      !this.config.cdistGradAutoDevices.includes(run.config.device_id)
+    )
+      this.terminate(run, { type: "run.failed", reason: autoDeviceRequired });
     if (
       !run.stopping &&
       now - run.created >= run.config.max_runtime_seconds * 1000

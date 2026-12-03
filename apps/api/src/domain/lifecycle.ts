@@ -3,11 +3,12 @@ import type {
   StudioConfig,
   Settings,
 } from "../../../../packages/shared/src/config";
-import { isDeviceForMode } from "../../../../packages/shared/src/config";
+import { isDeviceForRun } from "../../../../packages/shared/src/config";
 import type {
   SupervisorClient,
   SupervisorResponse,
 } from "../../../../packages/shared/src/ipc";
+import { cdistGradAutoOperator } from "../../../../packages/shared/src/workloads";
 import type { Repository } from "../db/repository";
 import { DomainError } from "./errors";
 import type { RunRow } from "./model";
@@ -22,8 +23,13 @@ export class Lifecycle {
     private notify: () => void,
   ) {}
   async start(config: StudioConfig) {
-    if (!isDeviceForMode(config.device_id, this.settings.mode))
+    if (!isDeviceForRun(config, this.settings.mode))
       throw new DomainError(400, "Device ID does not match the Studio mode");
+    if (
+      config.operator === cdistGradAutoOperator &&
+      !this.settings.cdistGradAutoDevices.includes(config.device_id)
+    )
+      throw new DomainError(409, "Select a Studio-reserved CdistGrad device");
     const run = this.repo.createRun(randomUUID(), config, this.settings.mode);
     const outcome = await this.dispatch(run);
     if (!outcome.ok && outcome.statusCode < 500)

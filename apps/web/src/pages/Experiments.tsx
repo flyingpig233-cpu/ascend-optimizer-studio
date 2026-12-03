@@ -1,6 +1,7 @@
 import { lazy, Suspense, useState } from "react";
 import { ArrowLeft, GitCompareArrows } from "lucide-react";
 import { Link, useParams, useSearchParams } from "react-router-dom";
+import { cdistGradCompileOperator } from "../../../../packages/shared/src/workloads";
 import {
   Badge,
   Button,
@@ -528,14 +529,18 @@ function CandidateDetail({ id }: { id: string }) {
 
 export default function Experiments() {
   const { id } = useParams();
-  const { runId, runPending } = useRun();
+  const { runId, run, runPending } = useRun();
   if (id) return <CandidateDetail key={id} id={id} />;
   return (
     <div className="analysis-page stack">
       <PageHeader
         eyebrow="Optimization evidence"
         title="Experiments"
-        description="Browse candidate implementations, source diffs, and validation results."
+        description={
+          run?.operator === cdistGradCompileOperator
+            ? "Compile-only Run. Built candidates await review; no kernel was executed or timed."
+            : "Browse candidate implementations, source diffs, and validation results."
+        }
       />
       {runId ? (
         <CandidateList key={runId} runId={runId} />

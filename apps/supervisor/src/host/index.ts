@@ -77,7 +77,7 @@ export async function launchHost(spec: HostSpec): Promise<void> {
       const executable = fileURLToPath(new URL("./runner.ts", import.meta.url));
       const child = spawn(process.execPath, ["--import", "tsx", executable], {
         cwd: spec.projectRoot,
-        env: {},
+        env: { STUDIO_BWRAP: process.env.STUDIO_BWRAP },
         detached: true,
         stdio: ["ignore", "ignore", "ignore", lock, payload, "pipe"],
       });

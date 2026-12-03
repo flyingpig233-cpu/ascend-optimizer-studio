@@ -1,0 +1,53 @@
+{
+  "revision": "0cc84219cb5c8dfb70fcb8be6981a8f3052cc836",
+  "variants": {
+    "float32": [
+      {
+        "name": "baseline",
+        "description": "Pinned upstream CdistGrad p=2 FP32 direct kernel",
+        "patches": []
+      },
+      {
+        "name": "coalesced-x2-dma",
+        "description": "Copy x2 into UB in chunks instead of row by row",
+        "patches": ["0001-p2-coalesce-x2-dma.patch"]
+      },
+      {
+        "name": "bounded-div",
+        "description": "Use coalesced x2 loads and divide the bounded difference before accumulating with Axpy",
+        "patches": [
+          "0001-p2-coalesce-x2-dma.patch",
+          "0006-p2-safe-bounded-div.patch"
+        ]
+      },
+      {
+        "name": "reuse-single-x2-chunk",
+        "description": "Extend bounded-div by reusing a single UB x2 chunk for successive points in the same batch on one core; fall back for multiple R chunks",
+        "patches": [
+          "0001-p2-coalesce-x2-dma.patch",
+          "0006-p2-safe-bounded-div.patch",
+          "0007-p2-reuse-single-x2-chunk.patch"
+        ]
+      }
+    ],
+    "float16": [
+      {
+        "name": "baseline",
+        "description": "CdistGrad p=2 FP16 serial DMA with bounded division",
+        "patches": [
+          "0001-p2-coalesce-x2-dma.patch",
+          "0006-p2-safe-bounded-div.patch"
+        ]
+      },
+      {
+        "name": "batched-fp16-dma",
+        "description": "Batch FP16 x2, grad and dist transfers without changing FP32 accumulation",
+        "patches": [
+          "0001-p2-coalesce-x2-dma.patch",
+          "0006-p2-safe-bounded-div.patch",
+          "0008-p2-batch-fp16-dma.patch"
+        ]
+      }
+    ]
+  }
+}

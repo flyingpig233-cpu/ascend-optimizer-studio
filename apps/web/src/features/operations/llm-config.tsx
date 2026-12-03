@@ -15,12 +15,19 @@ import type {
 
 const modelsPath = openCodeGoConfigPath + "/models";
 
-export function AgentModelFields({ defaultModel }: { defaultModel: string }) {
+export function AgentModelFields({
+  defaultModel,
+  requireGo = false,
+}: {
+  defaultModel: string;
+  requireGo?: boolean;
+}) {
   const defaultGo = defaultModel.startsWith(openCodeGoModelPrefix);
   const [go, setGo] = useState(defaultGo);
   const [custom, setCustom] = useState(defaultGo ? "" : defaultModel);
   const [model, setModel] = useState(defaultGo ? defaultModel : "");
-  const catalog = useApi<OpenCodeGoModel[]>(go ? modelsPath : null);
+  const usingGo = requireGo || go;
+  const catalog = useApi<OpenCodeGoModel[]>(usingGo ? modelsPath : null);
   const models = catalog.data ?? [];
   const selectedMissing =
     model && !models.some(({ id }) => openCodeGoModelPrefix + id === model);
@@ -31,7 +38,8 @@ export function AgentModelFields({ defaultModel }: { defaultModel: string }) {
         <span>Model provider</span>
         <select
           className="input"
-          value={go ? "go" : "custom"}
+          value={usingGo ? "go" : "custom"}
+          disabled={requireGo}
           onChange={(event) => setGo(event.target.value === "go")}
         >
           <option value="custom">Local / custom</option>
@@ -40,7 +48,7 @@ export function AgentModelFields({ defaultModel }: { defaultModel: string }) {
       </label>
       <label className="field ops-span">
         <span>Agent model</span>
-        {go ? (
+        {usingGo ? (
           <select
             className="input"
             name="agent_model"
@@ -72,12 +80,12 @@ export function AgentModelFields({ defaultModel }: { defaultModel: string }) {
           />
         )}
       </label>
-      {go && catalog.isPending && (
+      {usingGo && catalog.isPending && (
         <p className="ops-field-note ops-span" role="status">
           Loading OpenCode Go catalog…
         </p>
       )}
-      {go && catalog.isError && (
+      {usingGo && catalog.isError && (
         <div className="ops-span">
           <ErrorState
             error={catalog.error}
@@ -85,7 +93,7 @@ export function AgentModelFields({ defaultModel }: { defaultModel: string }) {
           />
         </div>
       )}
-      {go && catalog.isSuccess && !models.length && (
+      {usingGo && catalog.isSuccess && !models.length && (
         <p className="ops-field-note ops-span">
           No chat models are available in this catalog.
         </p>
@@ -279,9 +287,11 @@ export function OpenCodeGoPanel() {
             </p>
           )}
           <p className="ops-field-note">
-            Choose OpenCode Go as the model provider below. Ascend vector-add
-            runs use it to generate and verify AscendC candidates after the
-            baseline. Fake runs do not call a model.
+            Choose OpenCode Go as the model provider below. After the baseline,
+            Ascend vector-add generates AscendC candidates; ICT CdistGrad uses
+            the model to select from installed recipes. CdistGrad's separate
+            generate-and-compile mode requests new source and never executes it.
+            Fake runs do not call a model.
           </p>
         </div>
       )}

@@ -10,6 +10,10 @@ import type {
   TelemetryEvent,
 } from "../../../../packages/contracts/src/generated";
 import { defaultConfig } from "../../../../packages/shared/src/config";
+import {
+  cdistGradCompileOperator,
+  cdistGradCompilerSlot,
+} from "../../../../packages/shared/src/workloads";
 import { openDatabase } from "./database";
 import type { StudioDatabase } from "./database";
 import { Repository } from "./repository";
@@ -81,6 +85,44 @@ describe("SQLite telemetry repository", () => {
   });
   afterEach(() => database.close());
 
+  it("preserves saved and interrupted Go receipts while admitting compile-only round one", () => {
+    database.sqlite.exec(`
+      DROP TABLE opencode_go_plans;
+      CREATE TABLE opencode_go_plans (
+        run_id TEXT NOT NULL REFERENCES runs(id),
+        iteration INTEGER NOT NULL CHECK (iteration >= 2),
+        response TEXT CHECK (response IS NULL OR json_valid(response)),
+        PRIMARY KEY (run_id, iteration)
+      ) STRICT;
+      PRAGMA user_version = 3;
+    `);
+    const receipt = JSON.stringify({
+      plan: { strategy: "existing-recipe" },
+      usage: { tokens: 192, llm_calls: 1, retries: 0 },
+    });
+    const insert = database.sqlite.prepare(
+      "INSERT INTO opencode_go_plans VALUES (?, ?, ?)",
+    );
+    insert.run(run.run_id, 2, receipt);
+    insert.run(run.run_id, 3, null);
+
+    new Repository(database);
+    database.sqlite
+      .prepare("INSERT INTO opencode_go_plans VALUES (?, ?, ?)")
+      .run(run.run_id, 1, null);
+    expect(
+      database.sqlite
+        .prepare(
+          "SELECT iteration, response FROM opencode_go_plans ORDER BY iteration",
+        )
+        .all(),
+    ).toEqual([
+      { iteration: 1, response: null },
+      { iteration: 2, response: receipt },
+      { iteration: 3, response: null },
+    ]);
+  });
+
   function startIteration() {
     repo.ingest(event("run.started", run, { mode: "fake" }));
     repo.ingest(event("iteration.started", iteration, { number: 1 }));
@@ -119,6 +161,73 @@ describe("SQLite telemetry repository", () => {
     repo.ingest(event("correctness.completed", candidate, correctness));
     repo.ingest(event("benchmark.started", candidate, {}));
   }
+
+  it.each([true, false])(
+    "finishes compile-only work without accepting it as hardware evidence (build passed: %s)",
+    async (passed) => {
+      const compileRun = { run_id: "compile-only" };
+      const compileIteration = {
+        ...compileRun,
+        iteration_id: "compile-iteration",
+      };
+      const candidate = { ...compileIteration, experiment_id: "generated" };
+      repo.createRun(
+        compileRun.run_id,
+        {
+          ...defaultConfig,
+          operator: cdistGradCompileOperator,
+          device_id: cdistGradCompilerSlot,
+          agent_model: "opencode-go/fixture",
+          auto_promote: false,
+          benchmark: {
+            ...defaultConfig.benchmark,
+            dtype: "float32",
+            shapes: [[1, 3, 17, 8]],
+          },
+        },
+        "ascend",
+      );
+      repo.ingest(event("run.started", compileRun, { mode: "ascend" }));
+      repo.ingest(event("iteration.started", compileIteration, { number: 1 }));
+      repo.ingest(
+        event("experiment.started", candidate, {
+          parent_experiment_id: null,
+          strategy: "generated-1",
+          description: "Generated compiler candidate",
+        }),
+      );
+      repo.ingest(
+        event("code.changed", candidate, {
+          snapshot: "void kernel() {}",
+          language: "cpp",
+        }),
+      );
+      repo.ingest(event("build.started", candidate, {}));
+      repo.ingest(
+        event("build.completed", candidate, {
+          passed,
+          summary: "isolated compiler result",
+        }),
+      );
+      expect(() =>
+        repo.ingest(event("correctness.completed", candidate, correctness)),
+      ).toThrow(/Compile-only/);
+      repo.ingest(event("iteration.completed", compileIteration, {}));
+      repo.ingest(event("run.completed", compileRun, {}));
+      expect(repo.getRun(compileRun.run_id)).toMatchObject({
+        status: "COMPLETED",
+        baseline_experiment_id: null,
+        best_experiment_id: null,
+      });
+      expect(await repo.findExperiment(candidate.experiment_id)).toMatchObject({
+        status: passed ? "BUILT" : "BUILD_FAILED",
+        build_passed: passed,
+        accepted: null,
+        correctness: null,
+        benchmarks: [],
+      });
+    },
+  );
 
   it("deduplicates logical event IDs before lifecycle checks and leaves rejected changes invisible", async () => {
     expect(repo.getRun(run.run_id)).toMatchObject({

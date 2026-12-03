@@ -98,6 +98,7 @@ export function apiRoutes(
           database: "ready",
           supervisor: state.ok ? "ready" : "unavailable",
           mode: settings.mode,
+          cdistgrad_auto_devices: settings.cdistGradAutoDevices,
           timestamp: new Date().toISOString(),
         };
       });

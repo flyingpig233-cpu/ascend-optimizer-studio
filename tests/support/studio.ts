@@ -62,6 +62,7 @@ export async function startStudio(
     STUDIO_SOCKET: config.socket,
     STUDIO_ASCEND_WORKER_MODULE: undefined,
     STUDIO_ASCEND_WORKER_PATH: undefined,
+    STUDIO_CDISTGRAD_AUTO_DEVICES: undefined,
     STUDIO_TELEMETRY_URL: base,
     STUDIO_TELEMETRY_TOKEN: config.telemetryToken,
     STUDIO_OPERATOR_TOKEN: config.operatorToken,

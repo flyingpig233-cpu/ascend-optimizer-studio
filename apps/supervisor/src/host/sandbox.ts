@@ -17,10 +17,25 @@ import {
   resolve,
   sep,
 } from "node:path";
+import {
+  cdistGradAutoOperator,
+  cdistGradCompileOperator,
+} from "../../../../packages/shared/src/workloads";
 import type { HostSpec } from "./index";
 import { findExecutable, systemPath } from "./linux";
 
 const systemMounts = ["/usr", "/bin", "/lib", "/lib64", "/lib32"];
+const brokerSystemMounts = [
+  "/bin",
+  "/lib",
+  "/lib64",
+  "/lib32",
+  "/usr/bin",
+  "/usr/lib",
+  "/usr/lib64",
+  "/usr/lib32",
+  "/usr/share",
+];
 const resolverMounts = [
   "/etc/resolv.conf",
   "/etc/hosts",
@@ -28,7 +43,7 @@ const resolverMounts = [
   "/etc/ssl/certs",
   "/etc/pki/tls/certs/ca-bundle.crt",
 ];
-const cannRoots = [
+export const cannRoots = [
   "ASCEND_HOME_PATH",
   "ASCEND_TOOLKIT_HOME",
   "ASCEND_OPP_PATH",
@@ -61,18 +76,19 @@ export function captureAscendEnv(spec: HostSpec): NodeJS.ProcessEnv {
   return env;
 }
 
-function within(path: string, root: string): boolean {
+export function within(path: string, root: string): boolean {
   const rel = relative(root, path);
   return rel !== ".." && !rel.startsWith(`..${sep}`) && !isAbsolute(rel);
 }
 
-function overlaps(a: string, b: string): boolean {
+export function overlaps(a: string, b: string): boolean {
   return within(a, b) || within(b, a);
 }
 
-function interpreter(
+export function interpreter(
   spec: HostSpec,
   mountPrefix: (path: string) => void,
+  baseOnly = false,
 ): string {
   const configured = spec.python.includes(sep)
     ? resolve(spec.projectRoot, spec.python)
@@ -87,18 +103,163 @@ function interpreter(
   const prefix = dirname(bin);
   const pyvenv = join(prefix, "pyvenv.cfg");
   if (basename(bin) === "bin" && existsSync(pyvenv)) {
-    mountPrefix(prefix);
+    if (!baseOnly) mountPrefix(prefix);
     const home = /^home\s*=\s*(.+)$/m
       .exec(readFileSync(pyvenv, "utf8"))?.[1]
       ?.trim();
     if (!home || !isAbsolute(home))
       throw new Error("Python environment has no absolute base interpreter");
+    if (baseOnly) {
+      const base = realpathSync(join(home, "python3"));
+      mountPrefix(dirname(dirname(base)));
+      return base;
+    }
     mountPrefix(dirname(home));
     mountPrefix(dirname(dirname(resolved)));
     return executable;
   }
   mountPrefix(dirname(dirname(resolved)));
   return resolved;
+}
+
+export function isAutoRun(spec: HostSpec): boolean {
+  return (
+    spec.purpose === "run" &&
+    spec.mode === "ascend" &&
+    spec.config.operator === cdistGradAutoOperator
+  );
+}
+
+export const cdistGradBaselineHeaders =
+  "recipes/float32/baseline/experimental/math/cdist_grad/op_kernel/common";
+
+export function compilerToolkit(integration: NodeJS.ProcessEnv): string {
+  const path = integration.ASCEND_HOME_PATH || integration.ASCEND_TOOLKIT_HOME;
+  if (!path || !isAbsolute(path))
+    throw new Error("Set the absolute path of the trusted CANN toolkit");
+  return resolve(path);
+}
+
+export function nativeMountGuard(spec: HostSpec, bundle: string) {
+  const protectedPaths = [
+    spec.projectRoot,
+    bundle,
+    spec.attemptDir,
+    spec.workspace,
+    spec.dataRoot,
+    spec.deviceLockPath,
+  ].flatMap((path) => (existsSync(path) ? [path, realpathSync(path)] : [path]));
+  return (source: string, target: string) => {
+    if (
+      source === "/usr/local" ||
+      target === "/usr/local" ||
+      protectedPaths.some(
+        (path) => overlaps(source, path) || overlaps(target, path),
+      ) ||
+      ["/bench", "/inputs", "/native", "/studio", "/workspace"].some((path) =>
+        overlaps(target, path),
+      )
+    )
+      throw new Error(
+        "Native dependency is not separate from Studio and host state",
+      );
+  };
+}
+
+export function nativeSandboxOptions(hostname: string, scratchBytes: number) {
+  return [
+    "--tmpfs",
+    "/",
+    "--unshare-user",
+    "--disable-userns",
+    "--unshare-pid",
+    "--unshare-ipc",
+    "--unshare-net",
+    "--unshare-uts",
+    "--hostname",
+    hostname,
+    "--die-with-parent",
+    "--cap-drop",
+    "ALL",
+    "--clearenv",
+    "--proc",
+    "/proc",
+    "--remount-ro",
+    "/proc",
+    "--dev",
+    "/dev",
+    "--size",
+    String(scratchBytes),
+    "--tmpfs",
+    "/tmp",
+  ];
+}
+
+const restrictedTrees = ["/etc", "/dev", "/proc", "/sys", "/run"];
+
+function dependencyBlocklist(project: string) {
+  return [
+    project,
+    homedir(),
+    "/etc",
+    "/dev",
+    "/proc",
+    "/sys",
+    "/run",
+    "/tmp",
+    "/var",
+    "/opt",
+    "/home",
+    "/root",
+    "/srv",
+    "/mnt",
+    "/media",
+    ...systemMounts,
+  ];
+}
+
+export function dependencyMounter(
+  options: string[],
+  system: string[],
+  project: string,
+  checkSource: (source: string, target: string) => void,
+) {
+  const blockedRoots = dependencyBlocklist(project);
+  const mounted = new Set<string>();
+  return (path: string) => {
+    const source = realpathSync(path);
+    if (!statSync(source).isDirectory())
+      throw new Error("Sandbox dependency must be a directory");
+    for (const target of new Set([source, path])) {
+      if (mounted.has(target) || system.some((dir) => within(target, dir)))
+        continue;
+      checkSource(source, target);
+      if (
+        (blockedRoots.some((root) => within(root, source)) &&
+          !system.some((dir) => within(source, dir))) ||
+        restrictedTrees.some(
+          (root) => within(source, root) || within(target, root),
+        ) ||
+        within(target, "/studio") ||
+        within(target, "/workspace")
+      )
+        throw new Error(
+          "Sandbox mount is not a dedicated dependency directory",
+        );
+      options.push("--ro-bind", source, target);
+      mounted.add(target);
+    }
+  };
+}
+
+// Some distributions route /usr/bin/ld through /etc/alternatives.
+export function linkSystemLinker(options: string[], system: string[]) {
+  const linker = "/etc/alternatives/ld";
+  if (existsSync(linker)) {
+    const target = realpathSync(linker);
+    if (system.some((dir) => within(target, dir)))
+      options.push("--symlink", target, linker);
+  }
 }
 
 export function sandbox(
@@ -125,25 +286,7 @@ export function sandbox(
   ) {
     throw new Error("Workspace overlaps trusted host paths");
   }
-  const blockedRoots = [
-    project,
-    homedir(),
-    "/etc",
-    "/dev",
-    "/proc",
-    "/sys",
-    "/run",
-    "/tmp",
-    "/var",
-    "/opt",
-    "/home",
-    "/root",
-    "/srv",
-    "/mnt",
-    "/media",
-    ...systemMounts,
-  ];
-  const restrictedTrees = ["/etc", "/dev", "/proc", "/sys", "/run"];
+  const blockedRoots = dependencyBlocklist(project);
   const checkSource = (source: string) => {
     if (
       within(project, source) ||
@@ -151,6 +294,38 @@ export function sandbox(
     ) {
       throw new Error("Sandbox mount overlaps trusted project or data paths");
     }
+  };
+  const ascendRun = spec.purpose === "run" && spec.mode === "ascend";
+  const auto = isAutoRun(spec);
+  const compileOnly =
+    ascendRun && spec.config.operator === cdistGradCompileOperator;
+  const brokered = auto || compileOnly;
+  const toolkit = brokered ? compilerToolkit(integration) : undefined;
+  const toolkitHost = toolkit === undefined ? undefined : realpathSync(toolkit);
+  const cannPaths =
+    toolkit && toolkitHost
+      ? [
+          toolkit,
+          toolkitHost,
+          ...[
+            "/usr/local/Ascend",
+            "/usr/local/Ascend/driver",
+            "/opt/Ascend",
+            "/opt/ascend",
+          ].flatMap((path) =>
+            existsSync(path) ? [path, realpathSync(path)] : [path],
+          ),
+        ]
+      : [];
+  const checkCoordinatorDependency = (path: string) => {
+    const source = realpathSync(path);
+    checkSource(source);
+    if (
+      cannPaths.some((root) => overlaps(root, path) || overlaps(root, source))
+    )
+      throw new Error(
+        "Coordinator system and Python mounts must exclude CANN and the Ascend driver",
+      );
   };
   const options = [
     "--tmpfs",
@@ -180,10 +355,13 @@ export function sandbox(
   ];
   if (deviceLocked) options.push("--sync-fd", "5");
 
-  const system = systemMounts.filter((path) => existsSync(path));
+  // Binding all of /usr would expose /usr/local/Ascend to the coordinator.
+  const system = (brokered ? brokerSystemMounts : systemMounts).filter((path) =>
+    existsSync(path),
+  );
   for (const path of [...system, ...resolverMounts]) {
     if (!existsSync(path)) continue;
-    checkSource(realpathSync(path));
+    checkCoordinatorDependency(path);
     options.push("--ro-bind", path, path);
   }
   const fixedMount = (source: string, target: string) => {
@@ -204,32 +382,25 @@ export function sandbox(
   fixedMount(studioPython, "/studio/python");
   fixedMount(schema, "/studio/packages/contracts/telemetry-v1.schema.json");
 
-  const mounted = new Set<string>();
-  const mountPrefix = (path: string) => {
-    const source = realpathSync(path);
-    if (!statSync(source).isDirectory())
-      throw new Error("Sandbox dependency must be a directory");
-    for (const target of new Set([source, path])) {
-      if (mounted.has(target) || system.some((dir) => within(target, dir)))
-        continue;
-      checkSource(source);
-      if (
-        (blockedRoots.some((root) => within(root, source)) &&
-          !system.some((dir) => within(source, dir))) ||
-        restrictedTrees.some(
-          (root) => within(source, root) || within(target, root),
-        ) ||
-        within(target, "/studio") ||
-        within(target, "/workspace")
-      )
-        throw new Error(
-          "Sandbox mount is not a dedicated dependency directory",
-        );
-      options.push("--ro-bind", source, target);
-      mounted.add(target);
+  const mountPrefix = dependencyMounter(options, system, project, checkSource);
+  let localPythonMounted = false;
+  const python = interpreter(spec, (prefix) => {
+    if (!brokered) {
+      mountPrefix(prefix);
+    } else if (prefix === "/usr/local") {
+      if (localPythonMounted) return;
+      localPythonMounted = true;
+      // A system Python installed here needs its bin/lib, not sibling toolkits.
+      for (const path of ["/usr/local/bin", "/usr/local/lib"]) {
+        if (!existsSync(path)) continue;
+        checkCoordinatorDependency(path);
+        options.push("--ro-bind", path, path);
+      }
+    } else if (prefix !== "/usr") {
+      checkCoordinatorDependency(prefix);
+      mountPrefix(prefix);
     }
-  };
-  const python = interpreter(spec, mountPrefix);
+  });
   const paths = new Set([dirname(python), ...systemPath]);
   const pythonPaths = new Set<string>();
   const env: Record<string, string> = {
@@ -247,11 +418,18 @@ export function sandbox(
     STUDIO_TELEMETRY_TOKEN: spec.telemetryToken,
   };
   let module = spec.purpose === "relay" ? "telemetry" : "agent.fake_agent";
-  if (spec.purpose === "run" && spec.mode === "ascend") {
-    module = integration.STUDIO_ASCEND_WORKER_MODULE ?? "agent.ascend_worker";
+  let compileBundle: string | undefined;
+  if (ascendRun) {
+    module = auto
+      ? "studio_ict_worker"
+      : compileOnly
+        ? "agent.cdistgrad_compile"
+        : (integration.STUDIO_ASCEND_WORKER_MODULE ?? "agent.ascend_worker");
     if (!/^[a-z_][a-z0-9_]*(?:\.[a-z_][a-z0-9_]*)*$/i.test(module))
       throw new Error("Invalid Ascend worker module name");
     const integrationPath = integration.STUDIO_ASCEND_WORKER_PATH;
+    if (brokered && integrationPath === undefined)
+      throw new Error("Install the pinned CdistGrad integration bundle first");
     if (integrationPath !== undefined) {
       const source = realpathSync(resolve(project, integrationPath));
       if (
@@ -263,10 +441,54 @@ export function sandbox(
           "Ascend worker path must be a dedicated module directory",
         );
       }
-      fixedMount(source, "/studio/integration");
-      pythonPaths.add("/studio/integration");
+      if (brokered) {
+        checkSource(source);
+        compileBundle = source;
+        for (const path of [
+          "cdistgrad.json",
+          `${cdistGradBaselineHeaders}/cdist_grad_p2.h`,
+          ...(auto ? ["studio_ict_worker.py"] : []),
+        ]) {
+          const file = join(source, path);
+          if (realpathSync(file) !== file || !statSync(file).isFile())
+            throw new Error(
+              "Pinned CdistGrad inputs must be regular files, not symlinks",
+            );
+          fixedMount(file, join("/studio/integration", path));
+        }
+        if (auto) pythonPaths.add("/studio/integration");
+      } else {
+        fixedMount(source, "/studio/integration");
+        pythonPaths.add("/studio/integration");
+      }
     }
+  }
+  if (toolkitHost) {
+    // The coordinator needs release provenance, not the toolkit or its executables.
+    const arch =
+      process.arch === "arm64"
+        ? "aarch64"
+        : process.arch === "x64"
+          ? "x86_64"
+          : process.arch;
+    const metadata = "ascend_toolkit_install.info";
+    env.ASCEND_HOME_PATH = "/studio/cann";
+    for (const path of [
+      metadata,
+      `${arch}-linux/${metadata}`,
+      `latest/${arch}-linux/${metadata}`,
+    ]) {
+      const file = join(toolkitHost, path);
+      if (!existsSync(file)) continue;
+      const source = realpathSync(file);
+      if (within(source, toolkitHost) && statSync(source).isFile())
+        fixedMount(source, join(env.ASCEND_HOME_PATH, path));
+    }
+    if (integration.STUDIO_CANN_VERSION !== undefined)
+      env.STUDIO_CANN_VERSION = integration.STUDIO_CANN_VERSION;
+  } else if (ascendRun) {
     pythonPaths.add("/studio/python");
+    linkSystemLinker(options, system);
     const roots = new Set(
       ["/usr/local/Ascend", "/opt/Ascend", "/opt/ascend"].filter((path) =>
         existsSync(path),
@@ -344,5 +566,11 @@ export function sandbox(
   );
   if (options.some((value) => value.includes("\0")))
     throw new Error("Sandbox option contains a NUL byte");
-  return { options: options.join("\0") + "\0", python, module };
+  return {
+    options: options.join("\0") + "\0",
+    python,
+    module,
+    compileBundle,
+    auto,
+  };
 }

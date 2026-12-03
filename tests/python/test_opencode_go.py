@@ -3,13 +3,16 @@ import threading
 from concurrent.futures import Future
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
-from agent.opencode_go import request_plan
+import pytest
+
+from agent.opencode_go import request_codegen, request_plan
 from agent.worker import ManagedWorker
 from test_fake_agent import _control, _events, _read, _until
 from test_telemetry import telemetry_sink
 
 
-def test_pause_and_resume_while_inference_is_pending(tmp_path, monkeypatch, telemetry_sink):
+@pytest.mark.parametrize("source", [None, "    // 原始实现\n    Sub(diffLocal, x1Local, x2Local, m);\n"])
+def test_pause_and_resume_while_inference_is_pending(tmp_path, monkeypatch, telemetry_sink, source):
     run_id = "slow-go-plan"
     monkeypatch.setenv("STUDIO_RUN_ID", run_id)
     monkeypatch.setenv("STUDIO_TELEMETRY_TOKEN", "run-scoped-fixture")
@@ -18,16 +21,23 @@ def test_pause_and_resume_while_inference_is_pending(tmp_path, monkeypatch, tele
     requested = threading.Event()
     release = threading.Event()
     requests = []
+    generated = {"body": "    Muls(diffLocal, diffLocal, grad, m);\n",
+                 "hypothesis": "Use a scalar multiply", "steps": ["Compile the device function"]}
 
     class Handler(BaseHTTPRequestHandler):
         def do_POST(self):
             body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
-            requests.append((self.path, self.headers["X-Studio-Run-Id"], body))
+            requests.append((self.path, self.headers["X-Studio-Run-Id"], self.headers["Authorization"], body))
             requested.set()
             if release.wait(5):
-                reply = json.dumps({"plan": {"strategy": "ascendc-t1024-b8", "hypothesis": "Try smaller tiles",
-                                            "steps": ["Compare the synchronized median workload latency"]},
-                                    "usage": {"tokens": 64, "llm_calls": 1, "retries": 0}}).encode()
+                plan = generated if source is not None else {
+                    "strategy": "ascendc-t1024-b8", "hypothesis": "Try smaller tiles",
+                    "steps": ["Compare the synchronized median workload latency"],
+                }
+                reply = json.dumps({
+                    "plan": plan,
+                    "usage": {"tokens": 64, "llm_calls": 1, "retries": 0},
+                }).encode()
                 self.send_response(200)
                 self.send_header("Content-Length", str(len(reply)))
                 self.end_headers()
@@ -40,7 +50,7 @@ def test_pause_and_resume_while_inference_is_pending(tmp_path, monkeypatch, tele
 
     def optimize():
         try:
-            result.set_result(request_plan(worker, 2))
+            result.set_result(request_plan(worker, 2) if source is None else request_codegen(worker, 1, source))
         except BaseException as error:
             result.set_exception(error)
 
@@ -59,7 +69,12 @@ def test_pause_and_resume_while_inference_is_pending(tmp_path, monkeypatch, tele
             _until(lambda: _read(worker.ack) == {"mode": "running", "revision": 2}, timeout=1.5)
             assert not result.done()
             release.set()
-            assert result.result(timeout=2).strategy == "ascendc-t1024-b8"
+            plan = result.result(timeout=2)
+            if source is None:
+                assert plan.strategy == "ascendc-t1024-b8"
+            else:
+                assert (plan.body, plan.hypothesis, plan.steps) == (
+                    generated["body"], generated["hypothesis"], generated["steps"])
             assert worker.publisher.flush(2)
         finally:
             release.set()
@@ -68,6 +83,7 @@ def test_pause_and_resume_while_inference_is_pending(tmp_path, monkeypatch, tele
             server.shutdown()
             listener.join()
 
-    assert requests == [("/internal/v1/agent/opencode-go/plan", run_id, {"iteration": 2})]
+    payload = {"iteration": 2} if source is None else {"iteration": 1, "source": source}
+    assert requests == [("/internal/v1/agent/opencode-go/plan", run_id, "Bearer run-scoped-fixture", payload)]
     assert [event["event_type"] for event in _events(telemetry_sink, run_id)
             if event["event_type"] != "agent.heartbeat"] == ["run.paused", "run.resumed", "agent.usage.updated"]

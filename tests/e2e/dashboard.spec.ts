@@ -20,6 +20,7 @@ const play = promisify(execFile);
 async function fixture(
   authenticated = false,
   appOptions?: Parameters<typeof createApp>[1],
+  env: NodeJS.ProcessEnv = {},
 ) {
   const root = mkdtempSync(join(tmpdir(), "studio-browser-"));
   const workspace = mkdtempSync(join(root, "worker-"));
@@ -31,6 +32,7 @@ async function fixture(
           STUDIO_TELEMETRY_TOKEN: "e2e-telemetry",
         }
       : {}),
+    ...env,
   });
   const { app, repo } = createApp(opts, appOptions);
   const address = await app.listen({ host: "127.0.0.1", port: 0 });
@@ -291,6 +293,65 @@ test("configures OpenCode Go, persists the selected model and removes the key", 
       0,
     );
     await expect(model).toHaveValue(modelId);
+  } finally {
+    await fx.close();
+  }
+});
+
+test("starts an automatic CdistGrad run with a reserved device and Go model", async ({
+  page,
+}) => {
+  const fx = await fixture(
+    true,
+    { opencodeGoFetch: fixtureGoFetch },
+    {
+      STUDIO_MODE: "ascend",
+      STUDIO_CDISTGRAD_AUTO_DEVICES: "ascend-3,ascend-5",
+    },
+  );
+  try {
+    await page.goto(fx.address + "/configuration");
+    await page.getByLabel("Operator token").fill(fx.operatorToken);
+    await page.getByRole("button", { name: "Connect", exact: true }).click();
+    await page
+      .getByRole("button", { name: "Optimize CdistGrad automatically" })
+      .click();
+    const device = page.getByRole("combobox", { name: "Reserved device" });
+    await expect(device.getByRole("option")).toHaveText([
+      "ascend-3",
+      "ascend-5",
+    ]);
+    await device.selectOption("ascend-5");
+    const agentModel = "opencode-go/" + fixtureGoModel.id;
+    await page
+      .getByRole("combobox", { name: "Agent model" })
+      .selectOption(agentModel);
+    const response = page.waitForResponse(
+      (reply) =>
+        new URL(reply.url()).pathname === "/api/v1/runs" &&
+        reply.request().method() === "POST",
+    );
+    await page
+      .getByRole("button", { name: "Start automatic optimization" })
+      .click();
+    const started = await response;
+    expect(started.status()).toBe(201);
+    expect(await started.json()).toMatchObject({
+      operator: "cdistgrad-auto",
+      device_id: "ascend-5",
+      config: {
+        auto_promote: true,
+        agent_model: agentModel,
+        benchmark: {
+          dtype: "float32",
+          shapes: [
+            [1, 3, 17, 8],
+            [1, 3, 5123, 7],
+          ],
+        },
+      },
+    });
+    await expect(page.getByText(/Run queued and selected/)).toBeVisible();
   } finally {
     await fx.close();
   }

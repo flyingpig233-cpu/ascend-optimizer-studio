@@ -23,12 +23,16 @@ class CandidateError(RuntimeError):
 
 
 @dataclass(frozen=True)
-class Candidate:
+class BuildCandidate:
     description: str
     source: str
     source_name: str
     language: str
     build: Callable[[Path], str]
+
+
+@dataclass(frozen=True)
+class Candidate(BuildCandidate):
     correctness: Callable[[Path], dict]
     benchmark: Callable[[Path], list[dict]]
     profile: Callable[[Path], Path] | None = None
@@ -134,32 +138,28 @@ class _Iteration:
             self.event("best_version.updated", {"reason": trial.reason}, experiment=True)
         self.event("iteration.completed", {})
 
-    def evaluate(self, backend: Backend, strategy: str, candidate: Candidate, incumbent: Trial | None,
-                 proposal: Proposal | None) -> Trial:
-        provenance = [
-            f"Run on {self.worker.config['device_id']}: {backend.device_model}",
-            f"CANN toolkit: {backend.cann_version}",
-        ]
+    def build_candidate(self, strategy: str, candidate: BuildCandidate, parent: str | None,
+                        provenance: list[str], checks: list[str], proposal: Proposal | None,
+                        *, offline: bool = False) -> tuple[Path, dict]:
         plan = self.payload("agent.plan.created")
         if plan is None:
             model_steps = [f"Model: {self.worker.config['agent_model']}", *proposal.steps] if proposal else []
             plan = {"steps": [
                 *provenance,
                 *model_steps,
-                "Record the candidate source and build it in its own workspace",
-                "Pass correctness for all configured workloads before measuring latency",
-                "Compare complete measurements against the best verified candidate" if incumbent else "Establish a verified baseline",
+                *checks,
             ]}
         elif plan["steps"][:2] != provenance:
             raise WorkerError("Device model or CANN version changed since the iteration was planned")
-        parent = incumbent.experiment_id if incumbent else None
         self.event("iteration.started", {"number": self.number})
-        self.task("ANALYZING", "architect", "Choose one optimization direction from the verified lineage")
+        self.task("ANALYZING", "architect", "Review the pinned source" if offline else
+                  "Choose one optimization direction from the verified lineage")
         hypothesis = self.payload("agent.hypothesis.created")
         if hypothesis is None:
             hypothesis = {"hypothesis": proposal.hypothesis if proposal else candidate.description}
         self.event("agent.hypothesis.created", hypothesis)
-        self.task("PLANNING", "architect", "Plan build, correctness and benchmark gates")
+        self.task("PLANNING", "architect", "Plan an isolated compile without hardware" if offline else
+                  "Plan build, correctness and benchmark gates")
         self.event("agent.plan.created", plan)
         self.event("experiment.started", {"parent_experiment_id": parent, "strategy": strategy,
                                           "description": candidate.description}, experiment=True)
@@ -169,7 +169,7 @@ class _Iteration:
         workspace = self.worker.workspace / "candidates" / self.experiment
         workspace.mkdir(parents=True, exist_ok=True)
 
-        self.task("COMPILING", "tester", "Build the candidate")
+        self.task("COMPILING", "tester", "Compile in the offline sandbox" if offline else "Build the candidate")
         self.event("build.started", {}, experiment=True)
         build = self.payload("build.completed")
         if build is None:
@@ -179,6 +179,20 @@ class _Iteration:
                 build = {"passed": False, "summary": _failure(error)}
             self.event("build.completed", build, experiment=True, level="info" if build["passed"] else "warn")
         self.report("build.json", "build", build)
+        return workspace, build
+
+    def evaluate(self, backend: Backend, strategy: str, candidate: Candidate, incumbent: Trial | None,
+                 proposal: Proposal | None) -> Trial:
+        provenance = [
+            f"Run on {self.worker.config['device_id']}: {backend.device_model}",
+            f"CANN toolkit: {backend.cann_version}",
+        ]
+        workspace, build = self.build_candidate(
+            strategy, candidate, incumbent.experiment_id if incumbent else None, provenance, [
+                "Record the candidate source and build it in its own workspace",
+                "Pass correctness for all configured workloads before measuring latency",
+                "Compare complete measurements against the best verified candidate" if incumbent else "Establish a verified baseline",
+            ], proposal)
         if not build["passed"]:
             return self.decide(strategy, incumbent, False, f"Build failed: {build['summary']}")
 
@@ -307,3 +321,41 @@ def evolve(worker: ManagedWorker, create_backend: Callable[[], Backend]) -> None
             raise WorkerError(f"Ascend baseline rejected: {trial.reason}")
         attempted.add(trial.strategy)
         history.append(trial)
+
+
+def compile_candidates(worker: ManagedWorker,
+                       generate: Callable[[int], tuple[BuildCandidate, Proposal] | None],
+                       provenance: list[str]) -> None:
+    """Store generated source and isolated build evidence without accepting or executing it."""
+    compiled = False
+    failure = "The OpenCode Go budget did not allow a generated candidate"
+    for number in range(1, worker.config["max_iterations"] + 1):
+        worker.checkpoint(False)
+        iteration = _Iteration(worker, number)
+        if not worker.publisher.has_event(iteration.key("iteration.completed")):
+            generated = generate(number)
+            if generated is None:
+                break
+            candidate, proposal = generated
+            workspace, build = iteration.build_candidate(proposal.strategy, candidate, None, provenance, [
+                "Record the generated source and compile with no network, Run credentials, or NPU devices",
+                "Keep successful builds for review; do not execute, measure or promote them",
+            ], proposal, offline=True)
+            log = workspace / "compile.log"
+            if log.is_file():
+                iteration.artifact("compile.log", "build", "text/plain", log.read_bytes())
+            diff = workspace / "candidate.diff"
+            if diff.is_file():
+                iteration.artifact("candidate.diff", "source", "text/plain", diff.read_bytes())
+            if build["passed"]:
+                iteration.task("REVIEWING", "reviewer", "Await code review; hardware execution is disabled")
+            iteration.event("iteration.completed", {})
+        else:
+            build = iteration.payload("build.completed")
+            assert build is not None
+        if build["passed"]:
+            compiled = True
+        else:
+            failure = f"Generated CdistGrad candidate did not compile: {build['summary']}"
+    if not compiled:
+        raise WorkerError(failure)

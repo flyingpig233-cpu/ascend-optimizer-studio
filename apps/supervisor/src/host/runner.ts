@@ -11,8 +11,9 @@ import {
 } from "node:fs";
 import { dirname, join } from "node:path";
 import type { Readable, Writable } from "node:stream";
+import { serveCompileBroker } from "./compiler";
 import type { HostLaunch, HostSpec } from "./index";
-import { acquireLock, findExecutable, lockConflict } from "./linux";
+import { acquireLock, bubblewrapPath, lockConflict } from "./linux";
 import { RotatingLog } from "./log";
 import { sandbox } from "./sandbox";
 import { identifyProcess, isHostAlive, signalHost, writeMarker } from "./state";
@@ -34,7 +35,7 @@ async function runSandbox(
     reason: "Cancelled before starting the worker",
   };
   if (cancelled()) return beforeStart;
-  const command = findExecutable("bwrap");
+  const command = bubblewrapPath();
 
   const logs: RotatingLog[] = [];
   let device: number | undefined;
@@ -67,22 +68,32 @@ async function runSandbox(
       {
         env: {},
         detached: true,
-        stdio: ["ignore", "pipe", "pipe", "pipe", "pipe", device ?? "ignore"],
+        stdio: [
+          box.compileBundle ? "pipe" : "ignore",
+          "pipe",
+          "pipe",
+          "pipe",
+          "pipe",
+          device ?? "ignore",
+        ],
       },
     );
-    // Bubblewrap holds the inherited lock via --sync-fd until its PID namespace is gone.
-    if (device !== undefined) {
+    // Bubblewrap keeps the lease through coordinator shutdown. Auto also holds
+    // the host copy until its independent native stage has been reaped.
+    if (device !== undefined && !box.auto) {
       closeSync(device);
       device = undefined;
     }
     const monitor =
       child.pid === undefined ? undefined : identifyProcess(child.pid);
+    const brokerStop = box.compileBundle ? new AbortController() : undefined;
     let worker: HostIdentity | undefined;
     let terminating = false;
     let timer: NodeJS.Timeout | undefined;
     const terminate = () => {
       if (terminating) return;
       terminating = true;
+      brokerStop?.abort();
       if (worker) signalHost(worker, "SIGTERM");
       timer = setTimeout(() => {
         if (worker && signalHost(worker, "SIGKILL")) return;
@@ -127,10 +138,37 @@ async function runSandbox(
       failure ??= "Could not identify sandbox process";
       terminate();
     });
-    for (const [stream, log] of [
-      [child.stdout!, stdout],
-      [child.stderr!, stderr],
-    ] as const) {
+    let broker: Promise<void> | undefined;
+    if (box.compileBundle && brokerStop) {
+      const requests = child.stdout!;
+      const replies = child.stdin!;
+      const brokerFailed = (error: NodeJS.ErrnoException) => {
+        if (
+          brokerStop.signal.aborted ||
+          error.code === "EPIPE" ||
+          error.code === "ECONNRESET" ||
+          error.code === "ERR_STREAM_DESTROYED"
+        )
+          return;
+        failure ??= "CdistGrad native broker failed";
+        terminate();
+      };
+      replies.on("error", brokerFailed);
+      child.once("exit", () => brokerStop.abort());
+      broker = serveCompileBroker(
+        command,
+        spec,
+        integration,
+        box.compileBundle,
+        requests,
+        replies,
+        brokerStop.signal,
+        device,
+      ).catch(brokerFailed);
+    }
+    const workerLogs: [Readable, RotatingLog][] = [[child.stderr!, stderr]];
+    if (!broker) workerLogs.push([child.stdout!, stdout]);
+    for (const [stream, log] of workerLogs) {
       stream.on("data", (chunk: Buffer) => {
         if (failure) return;
         try {
@@ -158,6 +196,8 @@ async function runSandbox(
     } finally {
       clearTimeout(timer);
       stop.removeEventListener("abort", terminate);
+      brokerStop?.abort();
+      await broker;
     }
   } finally {
     if (device !== undefined) closeSync(device);

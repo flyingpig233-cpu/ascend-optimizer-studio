@@ -1,5 +1,6 @@
 import type { DatabaseSync, SQLInputValue } from "node:sqlite";
 import type { TelemetryEvent } from "../../../../packages/contracts/src/generated";
+import { cdistGradCompileOperator } from "../../../../packages/shared/src/workloads";
 import {
   requireState,
   checkedMeasurement,
@@ -418,6 +419,10 @@ function applyExperiment(
       );
       return;
     case "correctness.completed":
+      requireState(
+        run.operator !== cdistGradCompileOperator,
+        "Compile-only candidates cannot report correctness",
+      );
       expect("BUILT");
       update(
         "status = ?, correctness = ?",
@@ -581,6 +586,11 @@ export function projectRun(
         run.status === "RUNNING" || run.status === "PAUSED",
         "Artifacts require an active run",
       );
+      requireState(
+        run.operator !== cdistGradCompileOperator ||
+          !["correctness", "benchmark", "profile"].includes(event.payload.kind),
+        "Compile-only runs cannot publish hardware verification artifacts",
+      );
       saveArtifact(sqlite, run, event, cursor, timestamp, content!);
       return;
     case "best_version.rolled_back":
@@ -635,11 +645,15 @@ export function projectRun(
     );
   }
   switch (event.event_type) {
-    case "iteration.completed":
+    case "iteration.completed": {
+      const unresolved =
+        run.operator === cdistGradCompileOperator
+          ? `${unfinished} AND status NOT IN ('BUILT', 'BUILD_FAILED')`
+          : unfinished;
       requireState(
         !sqlite
           .prepare(
-            `SELECT 1 FROM experiments WHERE iteration_id = ? AND ${unfinished} LIMIT 1`,
+            `SELECT 1 FROM experiments WHERE iteration_id = ? AND ${unresolved} LIMIT 1`,
           )
           .get(event.iteration_id),
         "Decide all experiments before completing the iteration",
@@ -656,6 +670,7 @@ export function projectRun(
         )
         .run(run.id);
       return;
+    }
     case "agent.phase.changed":
       sqlite
         .prepare("UPDATE iterations SET current_phase = ? WHERE id = ?")
